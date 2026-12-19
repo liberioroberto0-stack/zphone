@@ -1125,6 +1125,22 @@ class PhoneController:
         out_dev = self.storage.get_setting("audio_output_id", "")
         ring_dev = self.storage.get_setting("audio_ringer_id", "")
         vid_dev = self.storage.get_setting("video_device", "")
+
+        # Auto-select preferred driver (PulseAudio on Linux, WASAPI on Windows) when not set yet
+        if not in_dev or not out_dev:
+            devs = self.engine.get_audio_devices()
+            pref_drivers = ("wasapi",) if sys.platform == "win32" else ("pulseaudio", "pipewire")
+            if not in_dev:
+                cap = [d for d in devs if d.can_capture]
+                best = next((d for d in cap if d.driver.lower() in pref_drivers), cap[0] if cap else None)
+                if best:
+                    in_dev = best.id
+            if not out_dev:
+                play = [d for d in devs if d.can_play]
+                best = next((d for d in play if d.driver.lower() in pref_drivers), play[0] if play else None)
+                if best:
+                    out_dev = best.id
+
         if in_dev:
             self.engine.set_audio_input(in_dev)
         if out_dev:
@@ -1184,10 +1200,12 @@ class PhoneController:
         return cid
 
     def accept_call(self, call_id: int, with_video: bool = False) -> None:
+        self.emit("stop_ringing")
         self.selected_call_id = call_id
         self.engine.accept_call(call_id, with_video)
 
     def decline_call(self, call_id: int) -> None:
+        self.emit("stop_ringing")
         self.engine.decline_call(call_id)
 
     def hangup_call(self, call_id: int) -> None:

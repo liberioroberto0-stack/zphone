@@ -60,6 +60,7 @@ class ZPhoneApplication(Adw.Application):
 
         # Subscribe to events for notifications & tray status
         self.controller.subscribe("incoming_call", self._on_incoming_call)
+        self.controller.subscribe("stop_ringing", lambda: self.notifications and self.notifications.sound.stop_ringing())
         self.controller.subscribe("calls_changed", self._on_calls_changed)
         self.controller.subscribe("message_received", self._on_message_received)
         self.controller.subscribe("accounts_changed", self._update_tray)

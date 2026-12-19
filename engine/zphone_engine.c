@@ -789,8 +789,9 @@ ZPhoneEngine *zphone_engine_create(
     }
 
     linphone_core_set_user_data(eng->core, eng);
-    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.1.1");
+    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.1.4");
     linphone_core_enable_dns_srv(eng->core, TRUE);
+    linphone_core_enable_echo_cancellation(eng->core, TRUE);
 
     /* Register callbacks */
     eng->core_cbs = linphone_factory_create_core_cbs(factory);
@@ -1120,6 +1121,12 @@ int zphone_engine_call(
     if (aslot) {
         linphone_call_params_set_account(params, aslot->account);
     }
+    {
+        const LinphoneAudioDevice *def_in = linphone_core_get_default_input_audio_device(engine->core);
+        const LinphoneAudioDevice *def_out = linphone_core_get_default_output_audio_device(engine->core);
+        if (def_in) linphone_call_params_set_input_audio_device(params, (LinphoneAudioDevice *)def_in);
+        if (def_out) linphone_call_params_set_output_audio_device(params, (LinphoneAudioDevice *)def_out);
+    }
 
     char rec_path[512];
     prepare_default_record_path(engine, rec_path, sizeof(rec_path));
@@ -1144,9 +1151,17 @@ int zphone_engine_accept_call(ZPhoneEngine *engine, int call_id, int with_video)
     CallSlot *slot = find_call_slot_by_id(engine, call_id);
     if (!slot || !slot->call) return -1;
 
+    linphone_core_stop_ringing(engine->core);
+
     LinphoneCallParams *params = linphone_core_create_call_params(engine->core, slot->call);
     linphone_call_params_enable_audio(params, TRUE);
     linphone_call_params_enable_video(params, with_video ? TRUE : FALSE);
+    {
+        const LinphoneAudioDevice *def_in = linphone_core_get_default_input_audio_device(engine->core);
+        const LinphoneAudioDevice *def_out = linphone_core_get_default_output_audio_device(engine->core);
+        if (def_in) linphone_call_params_set_input_audio_device(params, (LinphoneAudioDevice *)def_in);
+        if (def_out) linphone_call_params_set_output_audio_device(params, (LinphoneAudioDevice *)def_out);
+    }
 
     char rec_path[512];
     prepare_default_record_path(engine, rec_path, sizeof(rec_path));
@@ -1410,6 +1425,7 @@ int zphone_engine_set_audio_input(ZPhoneEngine *engine, const char *device_id) {
     if (!engine || !engine->core || !device_id) return -1;
     LinphoneAudioDevice *dev = find_audio_device_by_id(engine->core, device_id);
     if (!dev) return -2;
+    linphone_core_set_default_input_audio_device(engine->core, dev);
     linphone_core_set_input_audio_device(engine->core, dev);
     linphone_audio_device_unref(dev);
     return 0;
@@ -1419,6 +1435,7 @@ int zphone_engine_set_audio_output(ZPhoneEngine *engine, const char *device_id) 
     if (!engine || !engine->core || !device_id) return -1;
     LinphoneAudioDevice *dev = find_audio_device_by_id(engine->core, device_id);
     if (!dev) return -2;
+    linphone_core_set_default_output_audio_device(engine->core, dev);
     linphone_core_set_output_audio_device(engine->core, dev);
     linphone_audio_device_unref(dev);
     return 0;

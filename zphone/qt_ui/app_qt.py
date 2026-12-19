@@ -284,6 +284,7 @@ class ZPhoneQtWindow(QMainWindow):
         self.controller.subscribe("call_stats_updated", lambda _c: self._refresh_call_qos())
         self.controller.subscribe("mic_muted_changed", lambda _m: self._refresh_calls())
         self.controller.subscribe("incoming_call", self._on_incoming_call)
+        self.controller.subscribe("stop_ringing", self._sound.stop_ringing)
         self.controller.subscribe("message_received", self._on_message_received)
         self.controller.subscribe("messages_changed", self._on_messages_changed)
         self.controller.subscribe("history_changed", self._refresh_history)
