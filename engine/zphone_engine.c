@@ -10,7 +10,15 @@
 #include <linphone/callbacks.h>
 #include <linphone/chat.h>
 #include <linphone/call_params.h>
-#include <linphone/payload_type.h>
+#if defined(__has_include)
+  #if __has_include(<linphone/api/c-payload-type.h>)
+    #include <linphone/api/c-payload-type.h>
+  #elif __has_include(<linphone/payload_type.h>)
+    #include <linphone/payload_type.h>
+  #endif
+#else
+  #include <linphone/payload_type.h>
+#endif
 #include <linphone/api/c-account.h>
 #include <linphone/api/c-account-params.h>
 #include <linphone/api/c-address.h>

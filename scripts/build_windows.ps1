@@ -4,6 +4,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $Work = Join-Path $Root "build\win-sdk"
 $SdkZip = Join-Path $Work "linphone-sdk.zip"
@@ -13,12 +14,17 @@ New-Item -ItemType Directory -Force -Path $Work | Out-Null
 
 if (-not (Test-Path $SdkZip)) {
     Write-Host "=== Downloading liblinphone Windows x64 SDK ==="
-    Invoke-WebRequest -Uri $SdkUrl -OutFile $SdkZip -UseBasicParsing
+    curl.exe -fsSL --retry 3 -o $SdkZip $SdkUrl
+    if ($LASTEXITCODE -ne 0) { throw "Failed to download SDK from $SdkUrl" }
 }
 
 if (-not (Test-Path $SdkExtract)) {
     Write-Host "=== Extracting SDK ==="
-    Expand-Archive -Path $SdkZip -DestinationPath $SdkExtract -Force
+    New-Item -ItemType Directory -Force -Path $SdkExtract | Out-Null
+    tar.exe -xf $SdkZip -C $SdkExtract
+    if ($LASTEXITCODE -ne 0) {
+        Expand-Archive -Path $SdkZip -DestinationPath $SdkExtract -Force
+    }
 }
 
 $CoreHeader = Get-ChildItem -Path $SdkExtract -Recurse -Filter "core.h" | Where-Object { $_.Directory.Name -eq "linphone" } | Select-Object -First 1
