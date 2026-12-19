@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.so
+*.dll
+*.o
+*.obj
+*.lib
+*.exp
+build/
+dist/
+engine/build/
+.venv/
+*.db
+*.db-wal
+*.db-shm

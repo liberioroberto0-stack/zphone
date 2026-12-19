@@ -1,0 +1,96 @@
+param(
+    [string]$SdkUrl = "https://download.linphone.org/releases/windows/sdk/linphone-sdk-win64-5.3.110.zip",
+    [string]$Version = "1.1.2"
+)
+
+$ErrorActionPreference = "Stop"
+$Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$Work = Join-Path $Root "build\win-sdk"
+$SdkZip = Join-Path $Work "linphone-sdk.zip"
+$SdkExtract = Join-Path $Work "extracted"
+
+New-Item -ItemType Directory -Force -Path $Work | Out-Null
+
+if (-not (Test-Path $SdkZip)) {
+    Write-Host "=== Downloading liblinphone Windows x64 SDK ==="
+    Invoke-WebRequest -Uri $SdkUrl -OutFile $SdkZip -UseBasicParsing
+}
+
+if (-not (Test-Path $SdkExtract)) {
+    Write-Host "=== Extracting SDK ==="
+    Expand-Archive -Path $SdkZip -DestinationPath $SdkExtract -Force
+}
+
+$CoreHeader = Get-ChildItem -Path $SdkExtract -Recurse -Filter "core.h" | Where-Object { $_.Directory.Name -eq "linphone" } | Select-Object -First 1
+if (-not $CoreHeader) {
+    throw "Could not locate include/linphone/core.h in extracted SDK!"
+}
+$SdkRoot = Split-Path (Split-Path $CoreHeader.Directory.FullName -Parent) -Parent
+Write-Host "Detected LINPHONE_SDK_DIR = $SdkRoot"
+
+Write-Host "=== Building zphone_engine.dll via CMake ==="
+$EngineBuild = Join-Path $Root "engine\build"
+cmake -S (Join-Path $Root "engine") -B $EngineBuild -A x64 "-DLINPHONE_SDK_DIR=$SdkRoot"
+cmake --build $EngineBuild --config Release
+
+$EngineDll = Join-Path $EngineBuild "Release\zphone_engine.dll"
+if (-not (Test-Path $EngineDll)) {
+    throw "Expected $EngineDll not found!"
+}
+Copy-Item $EngineDll (Join-Path $Root "engine\zphone_engine.dll") -Force
+
+Write-Host "=== Packaging ZPhone.exe with PyInstaller ==="
+Push-Location $Root
+python -m pip install --upgrade pip
+python -m pip install -r requirements-windows.txt
+
+python -m PyInstaller `
+    --noconfirm `
+    --clean `
+    --onedir `
+    --windowed `
+    --name ZPhone `
+    --add-data "assets;assets" `
+    --exclude-module gi `
+    --exclude-module gtk `
+    run.py
+
+$AppDist = Join-Path $Root "dist\ZPhone"
+Copy-Item $EngineDll $AppDist -Force
+
+# Copy all liblinphone SDK runtime DLLs & plugins
+$SdkBin = Join-Path $SdkRoot "bin"
+if (Test-Path $SdkBin) {
+    Copy-Item (Join-Path $SdkBin "*.dll") $AppDist -Force
+}
+$SdkLibPlugins = Join-Path $SdkRoot "lib\mediastreamer\plugins"
+if (Test-Path $SdkLibPlugins) {
+    $DstPlugins = Join-Path $AppDist "lib\mediastreamer\plugins"
+    New-Item -ItemType Directory -Force -Path $DstPlugins | Out-Null
+    Copy-Item (Join-Path $SdkLibPlugins "*") $DstPlugins -Recurse -Force
+}
+$SdkShare = Join-Path $SdkRoot "share"
+if (Test-Path $SdkShare) {
+    Copy-Item $SdkShare $AppDist -Recurse -Force
+}
+
+Write-Host "=== Creating Portable ZIP ==="
+$ZipOut = Join-Path $Root "dist\ZPhone-$Version-win64-portable.zip"
+if (Test-Path $ZipOut) { Remove-Item $ZipOut -Force }
+Compress-Archive -Path $AppDist -DestinationPath $ZipOut -Force
+
+Write-Host "=== Creating Windows Installer (Inno Setup) ==="
+$Iscc = Get-Command iscc -ErrorAction SilentlyContinue
+if (-not $Iscc) {
+    $Candidate = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+    if (Test-Path $Candidate) { $Iscc = $Candidate }
+}
+if ($Iscc) {
+    & $Iscc "/DMyAppVersion=$Version" (Join-Path $Root "packaging\windows\zphone.iss")
+} else {
+    Write-Warning "Inno Setup (iscc) not found; skipping Setup.exe creation (portable ZIP is ready)."
+}
+
+Pop-Location
+Write-Host "=== Done! Artifacts in $Root\dist ==="
+Get-ChildItem (Join-Path $Root "dist") | Format-Table Name, Length

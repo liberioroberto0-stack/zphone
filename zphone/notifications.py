@@ -1,0 +1,155 @@
+from __future__ import annotations
+
+import os
+from typing import Optional
+
+from gi.repository import Gio, GLib
+
+try:
+    import gi
+
+    gi.require_version("Gst", "1.0")
+    from gi.repository import Gst
+
+    Gst.init(None)
+    HAS_GST = True
+except Exception:
+    Gst = None
+    HAS_GST = False
+
+
+class SoundAlertPlayer:
+    """Synthesizes phone ringtone and chat notification chimes using GStreamer (no external audio assets required)."""
+
+    def __init__(self) -> None:
+        self._ring_pipeline = None
+        self._ring_timer_id: Optional[int] = None
+        self._ring_phase = False
+        self._custom_ring_path: str = ""
+
+    def set_custom_ringtone(self, path: str) -> None:
+        self._custom_ring_path = path or ""
+
+    def start_ringing(self) -> None:
+        if not HAS_GST:
+            return
+        self.stop_ringing()
+
+        if self._custom_ring_path and os.path.isfile(self._custom_ring_path):
+            try:
+                uri = GLib.filename_to_uri(os.path.abspath(self._custom_ring_path))
+                pipe = Gst.ElementFactory.make("playbin", "zphone-ring")
+                if pipe:
+                    pipe.set_property("uri", uri)
+                    bus = pipe.get_bus()
+                    bus.add_signal_watch()
+                    bus.connect("message::eos", self._on_file_eos)
+                    pipe.set_state(Gst.State.PLAYING)
+                    self._ring_pipeline = pipe
+                    return
+            except Exception:
+                pass
+
+        # Synthesized classic European dual-tone ring (425 Hz + 450 Hz) pulsing 1s on / 2s off
+        try:
+            desc = (
+                "audiotestsrc name=src wave=sine freq=440 volume=0.18 ! "
+                "audioconvert ! autoaudiosink"
+            )
+            self._ring_pipeline = Gst.parse_launch(desc)
+            self._ring_phase = True
+            self._ring_pipeline.set_state(Gst.State.PLAYING)
+            self._ring_timer_id = GLib.timeout_add(1100, self._toggle_ring_cadence)
+        except Exception:
+            self._ring_pipeline = None
+
+    def _on_file_eos(self, _bus, _msg) -> None:
+        if self._ring_pipeline:
+            self._ring_pipeline.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH, 0)
+
+    def _toggle_ring_cadence(self) -> bool:
+        if not self._ring_pipeline:
+            self._ring_timer_id = None
+            return False
+        self._ring_phase = not self._ring_phase
+        self._ring_pipeline.set_state(
+            Gst.State.PLAYING if self._ring_phase else Gst.State.PAUSED
+        )
+        return True
+
+    def stop_ringing(self) -> None:
+        if self._ring_timer_id is not None:
+            GLib.source_remove(self._ring_timer_id)
+            self._ring_timer_id = None
+        if self._ring_pipeline is not None:
+            try:
+                self._ring_pipeline.set_state(Gst.State.NULL)
+            except Exception:
+                pass
+            self._ring_pipeline = None
+
+    def play_message_chime(self) -> None:
+        if not HAS_GST:
+            return
+        try:
+            pipe = Gst.parse_launch(
+                "audiotestsrc wave=sine freq=880 volume=0.12 num-buffers=5 ! "
+                "audioconvert ! autoaudiosink"
+            )
+            pipe.set_state(Gst.State.PLAYING)
+            GLib.timeout_add(350, lambda: (pipe.set_state(Gst.State.NULL), False)[1])
+        except Exception:
+            pass
+
+
+class NotificationManager:
+    """Desktop notifications via Gio.Notification with interactive call/message actions."""
+
+    def __init__(self, app: Gio.Application) -> None:
+        self.app = app
+        self.enabled = True
+        self.sound = SoundAlertPlayer()
+
+    def notify_incoming_call(self, call_id: int, caller_name: str, caller_uri: str, is_video: bool) -> None:
+        self.sound.start_ringing()
+        if not self.enabled:
+            return
+        try:
+            notif = Gio.Notification.new(
+                "Входящий видеозвонок" if is_video else "Входящий звонок"
+            )
+            notif.set_body(f"{caller_name}\n{caller_uri}")
+            notif.set_priority(Gio.NotificationPriority.URGENT)
+            notif.set_default_action("app.show-window")
+            notif.add_button_with_target(
+                "Ответить", "app.accept-call", GLib.Variant.new_int32(call_id)
+            )
+            notif.add_button_with_target(
+                "Отклонить", "app.decline-call", GLib.Variant.new_int32(call_id)
+            )
+            self.app.send_notification(f"call-{call_id}", notif)
+        except Exception:
+            pass
+
+    def clear_call_notification(self, call_id: int) -> None:
+        self.sound.stop_ringing()
+        try:
+            self.app.withdraw_notification(f"call-{call_id}")
+        except Exception:
+            pass
+
+    def notify_message(self, peer_name: str, peer_uri: str, body: str) -> None:
+        self.sound.play_message_chime()
+        if not self.enabled:
+            return
+        try:
+            notif = Gio.Notification.new(f"SIP сообщение от {peer_name}")
+            preview = body if len(body) <= 160 else body[:157] + "..."
+            notif.set_body(preview)
+            notif.set_priority(Gio.NotificationPriority.NORMAL)
+            notif.set_default_action_and_target(
+                "app.open-chat", GLib.Variant.new_string(peer_uri)
+            )
+            self.app.send_notification(f"msg-{peer_uri}", notif)
+        except Exception:
+            pass

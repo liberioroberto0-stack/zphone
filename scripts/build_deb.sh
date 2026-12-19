@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PKG_NAME="zphone"
+PKG_VERSION="1.1.2-1"
+ARCH="$(dpkg --print-architecture)"
+DIST_DIR="$ROOT_DIR/dist"
+DEB_PATH="$DIST_DIR/${PKG_NAME}_${PKG_VERSION}_${ARCH}.deb"
+
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+STAGE="$WORK_DIR/pkg"
+ENGINE_SO="$ROOT_DIR/engine/libzphone_engine.so"
+
+echo "=== Подготовка нативного движка libzphone_engine.so ==="
+if [ -f /usr/include/linphone/core.h ]; then
+    make -C "$ROOT_DIR/engine" clean
+    make -C "$ROOT_DIR/engine"
+    strip --strip-unneeded "$ENGINE_SO" 2>/dev/null || true
+elif [ ! -f "$ENGINE_SO" ]; then
+    echo "liblinphone-dev не установлен в системе — скачиваем временный sysroot из репозиториев Ubuntu..."
+    SYSROOT="$WORK_DIR/sysroot"
+    mkdir -p "$SYSROOT/debs" "$SYSROOT/root"
+    (
+        cd "$SYSROOT/debs"
+        apt-get download \
+            liblinphone-dev libmediastreamer-dev libortp-dev libbctoolbox-dev libbellesip-dev libbzrtp-dev \
+            liblinphone11t64 libmediastreamer13t64 libortp16 libbctoolbox1t64 libbzrtp1 libbellesip2t64
+        for f in *.deb; do
+            dpkg-deb -x "$f" "$SYSROOT/root"
+        done
+    )
+    LIB_DIR="$SYSROOT/root/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
+    INC_DIR="$SYSROOT/root/usr/include"
+    gcc -O2 -Wall -Wextra -fPIC -std=c11 -isystem "$INC_DIR" -shared \
+        -Wl,--as-needed -Wl,--no-undefined -Wl,-rpath-link,"$LIB_DIR" \
+        -o "$ENGINE_SO" \
+        "$ROOT_DIR/engine/zphone_engine.c" \
+        -L"$LIB_DIR" -llinphone -lmediastreamer -lbctoolbox -lortp -lpthread
+    strip --strip-unneeded "$ENGINE_SO" 2>/dev/null || true
+else
+    echo "Используется готовый $ENGINE_SO"
+fi
+
+echo "=== Сборка структуры пакета $PKG_NAME ($PKG_VERSION, $ARCH) ==="
+mkdir -p \
+    "$STAGE/DEBIAN" \
+    "$STAGE/usr/bin" \
+    "$STAGE/usr/lib/zphone" \
+    "$STAGE/usr/share/zphone" \
+    "$STAGE/usr/share/applications" \
+    "$STAGE/usr/share/icons/hicolor/scalable/apps" \
+    "$STAGE/usr/share/doc/zphone"
+
+# Native C engine
+install -m 0755 "$ENGINE_SO" "$STAGE/usr/lib/zphone/libzphone_engine.so"
+
+# Python package (excluding __pycache__ and *.pyc)
+cp -a "$ROOT_DIR/zphone" "$STAGE/usr/share/zphone/"
+find "$STAGE/usr/share/zphone" -type d -name '__pycache__' -exec rm -rf {} +
+find "$STAGE/usr/share/zphone" -type f -name '*.pyc' -delete
+find "$STAGE/usr/share/zphone" -type d -exec chmod 0755 {} +
+find "$STAGE/usr/share/zphone" -type f -exec chmod 0644 {} +
+
+# Executable launcher
+cat > "$STAGE/usr/bin/zphone" <<'EOF'
+#!/usr/bin/env python3
+import sys
+
+sys.path.insert(0, "/usr/share/zphone")
+from zphone.app import main
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
+EOF
+chmod 0755 "$STAGE/usr/bin/zphone"
+
+# Desktop entry & icon
+install -m 0644 "$ROOT_DIR/assets/zphone.svg" "$STAGE/usr/share/icons/hicolor/scalable/apps/zphone.svg"
+cat > "$STAGE/usr/share/applications/org.zphone.Softphone.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=ZPhone
+GenericName=SIP/ZRTP Softphone
+Comment=Современный Linux SIP/ZRTP софтфон с видео и SIP MESSAGE
+Exec=/usr/bin/zphone %u
+Icon=zphone
+Terminal=false
+Categories=Network;Telephony;AudioVideo;
+StartupWMClass=org.zphone.Softphone
+EOF
+chmod 0644 "$STAGE/usr/share/applications/org.zphone.Softphone.desktop"
+
+# Docs & copyright
+install -m 0644 "$ROOT_DIR/README.md" "$STAGE/usr/share/doc/zphone/README.md"
+cat > "$STAGE/usr/share/doc/zphone/copyright" <<'EOF'
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: ZPhone
+License: GPL-3.0-or-later
+
+Files: *
+Copyright: 2026 ZPhone Contributors
+License: GPL-3.0-or-later
+EOF
+chmod 0644 "$STAGE/usr/share/doc/zphone/copyright"
+
+# Calculate Installed-Size (in KiB)
+INSTALLED_SIZE="$(du -sk "$STAGE/usr" | awk '{print $1}')"
+
+# DEBIAN/control
+cat > "$STAGE/DEBIAN/control" <<EOF
+Package: $PKG_NAME
+Version: $PKG_VERSION
+Section: net
+Priority: optional
+Architecture: $ARCH
+Installed-Size: $INSTALLED_SIZE
+Maintainer: ZPhone <zphone@local>
+Depends: python3 (>= 3.10),
+ python3-gi,
+ python3-gi-cairo,
+ gir1.2-gtk-4.0,
+ gir1.2-adw-1,
+ gir1.2-gstreamer-1.0,
+ gstreamer1.0-plugins-base,
+ gstreamer1.0-plugins-good,
+ liblinphone11t64 (>= 5.2.0),
+ libmediastreamer13t64 (>= 1:5.2.0),
+ libortp16 (>= 1:5.2.0),
+ libbctoolbox1t64 (>= 5.2.0),
+ libbzrtp1 (>= 5.2.0),
+ libc6 (>= 2.34)
+Recommends: gstreamer1.0-pipewire | gstreamer1.0-pulseaudio,
+ gstreamer1.0-libav
+Suggests: gnome-shell-extension-appindicator
+Description: Modern Linux SIP/ZRTP audio & video softphone
+ ZPhone is a native GTK 4 / Libadwaita SIP softphone powered by liblinphone.
+ Features include audio and video calls (Wayland & X11 native), ZRTP media
+ encryption with SAS verification, SIP MESSAGE chat, multi-account support,
+ call hold/transfer/recording/DTMF, SQLite call and message history,
+ address book, desktop notifications, and StatusNotifierItem system tray.
+EOF
+chmod 0644 "$STAGE/DEBIAN/control"
+
+# DEBIAN/postinst
+cat > "$STAGE/DEBIAN/postinst" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    if command -v py3compile >/dev/null 2>&1; then
+        py3compile /usr/share/zphone/zphone || true
+    fi
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database -q /usr/share/applications || true
+    fi
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+    fi
+fi
+exit 0
+EOF
+chmod 0755 "$STAGE/DEBIAN/postinst"
+
+# DEBIAN/postrm
+cat > "$STAGE/DEBIAN/postrm" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    find /usr/share/zphone -type d -name '__pycache__' -exec rm -rf {} + 2>/dev/null || true
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database -q /usr/share/applications || true
+    fi
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+    fi
+fi
+exit 0
+EOF
+chmod 0755 "$STAGE/DEBIAN/postrm"
+
+mkdir -p "$DIST_DIR"
+find "$STAGE" -type d -exec chmod 0755 {} +
+dpkg-deb --root-owner-group --build "$STAGE" "$DEB_PATH"
+
+echo "=== Пакет успешно создан ==="
+ls -lh "$DEB_PATH"
+echo "Установка с автоматическим подтягиванием всех зависимостей:"
+echo "  sudo apt install $DEB_PATH"

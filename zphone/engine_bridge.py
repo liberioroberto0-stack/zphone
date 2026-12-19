@@ -1,0 +1,1461 @@
+from __future__ import annotations
+
+import ctypes
+import json
+import math
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+try:
+    from gi.repository import GLib as _GLib
+except Exception:
+    _GLib = None
+
+
+# Pluggable main-thread timer backend (GLib on Linux GTK4, QTimer on Windows Qt6, threading fallback in tests)
+_timer_once_fn: Optional[Callable[[int, Callable[[], Any]], Any]] = None
+_timer_repeat_fn: Optional[Callable[[int, Callable[[], bool]], Any]] = None
+_timer_cancel_fn: Optional[Callable[[Any], None]] = None
+
+
+def set_timer_backend(
+    once_fn: Callable[[int, Callable[[], Any]], Any],
+    repeat_fn: Callable[[int, Callable[[], bool]], Any],
+    cancel_fn: Callable[[Any], None],
+) -> None:
+    global _timer_once_fn, _timer_repeat_fn, _timer_cancel_fn
+    _timer_once_fn = once_fn
+    _timer_repeat_fn = repeat_fn
+    _timer_cancel_fn = cancel_fn
+
+
+def _schedule_once(ms: int, fn: Callable[[], Any]) -> Any:
+    if _timer_once_fn is not None:
+        return _timer_once_fn(ms, fn)
+    if _GLib is not None:
+        return _GLib.timeout_add(ms, lambda: (fn(), False)[1])
+    t = threading.Timer(ms / 1000.0, fn)
+    t.daemon = True
+    t.start()
+    return t
+
+
+def _schedule_repeat(ms: int, fn: Callable[[], bool]) -> Any:
+    if _timer_repeat_fn is not None:
+        return _timer_repeat_fn(ms, fn)
+    if _GLib is not None:
+        return _GLib.timeout_add(ms, fn)
+    return None
+
+
+def _cancel_timer(handle: Any) -> None:
+    if handle is None:
+        return
+    if _timer_cancel_fn is not None:
+        _timer_cancel_fn(handle)
+        return
+    if _GLib is not None and isinstance(handle, int):
+        _GLib.source_remove(handle)
+        return
+    if isinstance(handle, threading.Timer):
+        handle.cancel()
+
+from .models import (
+    ActiveCall,
+    AudioDevice,
+    CallRecord,
+    ChatMessage,
+    CodecInfo,
+    ENC_ZRTP,
+    SipAccount,
+    extract_display_fallback,
+    normalize_sip_uri,
+)
+from .storage import DEFAULT_DATA_DIR, Storage
+
+# Video stream kinds matching zphone_engine.h
+VIDEO_REMOTE = 0
+VIDEO_PREVIEW = 1
+
+# =============================================================================
+# ctypes callback & struct definitions matching engine/zphone_engine.h
+# =============================================================================
+REG_STATE_CB = ctypes.CFUNCTYPE(
+    None, ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p
+)
+CALL_STATE_CB = ctypes.CFUNCTYPE(
+    None,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_char_p,
+    ctypes.c_char_p,
+    ctypes.c_char_p,
+    ctypes.c_char_p,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_char_p,
+    ctypes.c_void_p,
+)
+ENCRYPTION_CB = ctypes.CFUNCTYPE(
+    None,
+    ctypes.c_int,
+    ctypes.c_char_p,
+    ctypes.c_int,
+    ctypes.c_char_p,
+    ctypes.c_int,
+    ctypes.c_char_p,
+    ctypes.c_char_p,
+    ctypes.c_void_p,
+)
+CALL_STATS_CB = ctypes.CFUNCTYPE(
+    None,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_float,
+    ctypes.c_float,
+    ctypes.c_float,
+    ctypes.c_float,
+    ctypes.c_float,
+    ctypes.c_char_p,
+    ctypes.c_char_p,
+    ctypes.c_void_p,
+)
+MSG_RECEIVED_CB = ctypes.CFUNCTYPE(
+    None,
+    ctypes.c_int,
+    ctypes.c_char_p,
+    ctypes.c_char_p,
+    ctypes.c_char_p,
+    ctypes.c_char_p,
+    ctypes.c_int64,
+    ctypes.c_void_p,
+)
+MSG_STATE_CB = ctypes.CFUNCTYPE(
+    None, ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p
+)
+DTMF_RECEIVED_CB = ctypes.CFUNCTYPE(
+    None, ctypes.c_int, ctypes.c_char, ctypes.c_void_p
+)
+
+
+class ZPhoneCallbacksStruct(ctypes.Structure):
+    _fields_ = [
+        ("on_registration_state", REG_STATE_CB),
+        ("on_call_state", CALL_STATE_CB),
+        ("on_call_encryption", ENCRYPTION_CB),
+        ("on_call_stats", CALL_STATS_CB),
+        ("on_message_received", MSG_RECEIVED_CB),
+        ("on_message_state", MSG_STATE_CB),
+        ("on_dtmf_received", DTMF_RECEIVED_CB),
+        ("user_data", ctypes.c_void_p),
+    ]
+
+
+def find_engine_library() -> Optional[Path]:
+    """Locate compiled libzphone_engine.so (Linux) or zphone_engine.dll (Windows)."""
+    env_lib = os.environ.get("ZPHONE_ENGINE_LIB", "").strip()
+    if env_lib:
+        p = Path(env_lib)
+        if p.exists():
+            return p
+
+    root = Path(__file__).resolve().parent.parent
+    if sys.platform == "win32":
+        exe_dir = Path(sys.executable).resolve().parent
+        meipass = Path(getattr(sys, "_MEIPASS", str(exe_dir)))
+        candidates = [
+            exe_dir / "zphone_engine.dll",
+            exe_dir / "engine" / "zphone_engine.dll",
+            meipass / "zphone_engine.dll",
+            meipass / "engine" / "zphone_engine.dll",
+            root / "engine" / "zphone_engine.dll",
+            root / "engine" / "build" / "Release" / "zphone_engine.dll",
+        ]
+    else:
+        candidates = [
+            root / "engine" / "libzphone_engine.so",
+            Path("/usr/lib/zphone/libzphone_engine.so"),
+            Path("/usr/lib/x86_64-linux-gnu/zphone/libzphone_engine.so"),
+            Path.home() / ".local" / "lib" / "libzphone_engine.so",
+            Path("/usr/local/lib/libzphone_engine.so"),
+        ]
+    for p in candidates:
+        if p.exists():
+            return p
+    return None
+
+
+def _b(s: str) -> bytes:
+    return (s or "").encode("utf-8")
+
+
+def _s(raw: Optional[bytes]) -> str:
+    if not raw:
+        return ""
+    return raw.decode("utf-8", errors="replace")
+
+
+# =============================================================================
+# Native liblinphone C-engine wrapper
+# =============================================================================
+class NativeEngine:
+    is_demo = False
+
+    def __init__(self, lib_path: Path, config_dir: Path, controller: "PhoneController") -> None:
+        self.lib_path = lib_path
+        self.controller = controller
+        self._dll_dir_handles: List[Any] = []
+        if sys.platform == "win32" and hasattr(os, "add_dll_directory"):
+            for d in {lib_path.parent, lib_path.parent / "bin", Path(sys.executable).resolve().parent}:
+                if d.is_dir():
+                    try:
+                        self._dll_dir_handles.append(os.add_dll_directory(str(d)))
+                    except OSError:
+                        pass
+        self.lib = ctypes.CDLL(str(lib_path))
+        self._configure_signatures()
+
+        # Keep strong references to callback trampolines
+        self._cb_reg = REG_STATE_CB(self._on_reg)
+        self._cb_call = CALL_STATE_CB(self._on_call)
+        self._cb_enc = ENCRYPTION_CB(self._on_enc)
+        self._cb_stats = CALL_STATS_CB(self._on_stats)
+        self._cb_msg = MSG_RECEIVED_CB(self._on_msg)
+        self._cb_msg_state = MSG_STATE_CB(self._on_msg_state)
+        self._cb_dtmf = DTMF_RECEIVED_CB(self._on_dtmf)
+
+        self._callbacks = ZPhoneCallbacksStruct(
+            on_registration_state=self._cb_reg,
+            on_call_state=self._cb_call,
+            on_call_encryption=self._cb_enc,
+            on_call_stats=self._cb_stats,
+            on_message_received=self._cb_msg,
+            on_message_state=self._cb_msg_state,
+            on_dtmf_received=self._cb_dtmf,
+            user_data=None,
+        )
+
+        config_dir.mkdir(parents=True, exist_ok=True)
+        zrtp_db = config_dir / "zrtp_secrets.db"
+
+        self._handle = self.lib.zphone_engine_create(
+            _b(str(config_dir)),
+            _b(str(zrtp_db)),
+            ctypes.byref(self._callbacks),
+        )
+        if not self._handle:
+            raise RuntimeError("Failed to initialize liblinphone core")
+
+        # Reusable RGB24 frame buffers (up to 1080p)
+        self._frame_bufs = {
+            VIDEO_REMOTE: ctypes.create_string_buffer(1920 * 1080 * 3),
+            VIDEO_PREVIEW: ctypes.create_string_buffer(1280 * 720 * 3),
+        }
+        self._frame_seqs = {
+            VIDEO_REMOTE: ctypes.c_uint64(0),
+            VIDEO_PREVIEW: ctypes.c_uint64(0),
+        }
+
+    def _configure_signatures(self) -> None:
+        L = self.lib
+        L.zphone_engine_create.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.POINTER(ZPhoneCallbacksStruct),
+        ]
+        L.zphone_engine_create.restype = ctypes.c_void_p
+
+        L.zphone_engine_start.argtypes = [ctypes.c_void_p]
+        L.zphone_engine_start.restype = ctypes.c_int
+
+        L.zphone_engine_iterate.argtypes = [ctypes.c_void_p]
+        L.zphone_engine_iterate.restype = None
+
+        L.zphone_engine_destroy.argtypes = [ctypes.c_void_p]
+        L.zphone_engine_destroy.restype = None
+
+        L.zphone_engine_set_media_encryption.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        L.zphone_engine_set_nat_policy.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+        L.zphone_engine_set_ringtone.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        L.zphone_engine_set_recordings_dir.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+
+        L.zphone_engine_sync_account.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+        ]
+        L.zphone_engine_sync_account.restype = ctypes.c_int
+
+        L.zphone_engine_remove_account.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        L.zphone_engine_remove_account.restype = ctypes.c_int
+
+        L.zphone_engine_set_default_account.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        L.zphone_engine_set_default_account.restype = ctypes.c_int
+
+        L.zphone_engine_refresh_registers.argtypes = [ctypes.c_void_p]
+
+        L.zphone_engine_call.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_int
+        ]
+        L.zphone_engine_call.restype = ctypes.c_int
+
+        L.zphone_engine_accept_call.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        L.zphone_engine_accept_call.restype = ctypes.c_int
+
+        L.zphone_engine_decline_call.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        L.zphone_engine_decline_call.restype = ctypes.c_int
+
+        L.zphone_engine_hangup_call.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        L.zphone_engine_hangup_call.restype = ctypes.c_int
+
+        L.zphone_engine_pause_call.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        L.zphone_engine_pause_call.restype = ctypes.c_int
+
+        L.zphone_engine_resume_call.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        L.zphone_engine_resume_call.restype = ctypes.c_int
+
+        L.zphone_engine_set_call_video.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        L.zphone_engine_set_call_video.restype = ctypes.c_int
+
+        L.zphone_engine_set_camera_enabled.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        L.zphone_engine_set_camera_enabled.restype = ctypes.c_int
+
+        L.zphone_engine_send_dtmf.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char]
+        L.zphone_engine_send_dtmf.restype = ctypes.c_int
+
+        L.zphone_engine_blind_transfer.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
+        L.zphone_engine_blind_transfer.restype = ctypes.c_int
+
+        L.zphone_engine_attended_transfer.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        L.zphone_engine_attended_transfer.restype = ctypes.c_int
+
+        L.zphone_engine_start_recording.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
+        L.zphone_engine_start_recording.restype = ctypes.c_int
+
+        L.zphone_engine_stop_recording.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        L.zphone_engine_stop_recording.restype = ctypes.c_int
+
+        L.zphone_engine_set_zrtp_verified.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        L.zphone_engine_set_zrtp_verified.restype = ctypes.c_int
+
+        L.zphone_engine_set_mic_muted.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        L.zphone_engine_is_mic_muted.argtypes = [ctypes.c_void_p]
+        L.zphone_engine_is_mic_muted.restype = ctypes.c_int
+
+        L.zphone_engine_set_video_preview.argtypes = [ctypes.c_void_p, ctypes.c_int]
+
+        L.zphone_engine_send_message.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p
+        ]
+        L.zphone_engine_send_message.restype = ctypes.c_int
+
+        L.zphone_engine_get_audio_devices_json.argtypes = [ctypes.c_void_p]
+        L.zphone_engine_get_audio_devices_json.restype = ctypes.c_void_p
+        L.zphone_engine_set_audio_input.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        L.zphone_engine_set_audio_output.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        L.zphone_engine_set_ringer_device.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+
+        L.zphone_engine_get_video_devices_json.argtypes = [ctypes.c_void_p]
+        L.zphone_engine_get_video_devices_json.restype = ctypes.c_void_p
+        L.zphone_engine_set_video_device.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+
+        L.zphone_engine_get_codecs_json.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        L.zphone_engine_get_codecs_json.restype = ctypes.c_void_p
+        L.zphone_engine_set_codec_enabled.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_int, ctypes.c_int
+        ]
+        L.zphone_engine_set_codec_enabled.restype = ctypes.c_int
+
+        L.zphone_engine_free_string.argtypes = [ctypes.c_void_p]
+
+        L.zphone_engine_poll_video_frame.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_uint64),
+        ]
+        L.zphone_engine_poll_video_frame.restype = ctypes.c_int
+
+    # C Callback trampolines (already on GTK main thread because iterate runs there)
+    def _on_reg(self, account_id: int, state: bytes, msg: bytes, _ud) -> None:
+        self.controller._handle_registration_state(account_id, _s(state), _s(msg))
+
+    def _on_call(
+        self, call_id, account_id, state, direction, remote_uri, remote_display, has_video, remote_video, msg, _ud
+    ) -> None:
+        self.controller._handle_call_state(
+            call_id,
+            account_id,
+            _s(state),
+            _s(direction),
+            _s(remote_uri),
+            _s(remote_display),
+            bool(has_video),
+            bool(remote_video),
+            _s(msg),
+        )
+
+    def _on_enc(self, call_id, mode, encrypted, sas, verified, cipher, key_ag, _ud) -> None:
+        self.controller._handle_call_encryption(
+            call_id, _s(mode), bool(encrypted), _s(sas), bool(verified), _s(cipher), _s(key_ag)
+        )
+
+    def _on_stats(self, call_id, dur, rtt, loss, jitter, down, up, cipher, key_ag, _ud) -> None:
+        self.controller._handle_call_stats(
+            call_id, dur, rtt, loss, jitter, down, up, _s(cipher), _s(key_ag)
+        )
+
+    def _on_msg(self, account_id, from_uri, from_disp, to_uri, text, ts, _ud) -> None:
+        self.controller._handle_message_received(
+            account_id, _s(from_uri), _s(from_disp), _s(to_uri), _s(text), int(ts)
+        )
+
+    def _on_msg_state(self, msg_id, state, _ud) -> None:
+        self.controller._handle_message_state(msg_id, _s(state))
+
+    def _on_dtmf(self, call_id, dtmf, _ud) -> None:
+        self.controller._handle_dtmf_received(call_id, _s(dtmf))
+
+    # Public API
+    def start(self) -> int:
+        return int(self.lib.zphone_engine_start(self._handle))
+
+    def iterate(self) -> None:
+        if self._handle:
+            self.lib.zphone_engine_iterate(self._handle)
+
+    def destroy(self) -> None:
+        if self._handle:
+            self.lib.zphone_engine_destroy(self._handle)
+            self._handle = None
+
+    def set_media_encryption(self, encryption: int, mandatory: bool) -> None:
+        self.lib.zphone_engine_set_media_encryption(self._handle, encryption, 1 if mandatory else 0)
+
+    def set_nat_policy(self, stun_server: str, ice_enabled: bool) -> None:
+        self.lib.zphone_engine_set_nat_policy(self._handle, _b(stun_server), 1 if ice_enabled else 0)
+
+    def set_ringtone(self, ring_path: str) -> None:
+        self.lib.zphone_engine_set_ringtone(self._handle, _b(ring_path))
+
+    def set_recordings_dir(self, recordings_dir: str) -> None:
+        self.lib.zphone_engine_set_recordings_dir(self._handle, _b(recordings_dir))
+
+    def sync_account(self, acc: SipAccount) -> int:
+        return int(
+            self.lib.zphone_engine_sync_account(
+                self._handle,
+                acc.id,
+                _b(acc.display_name),
+                _b(acc.username),
+                _b(acc.auth_user),
+                _b(acc.password),
+                _b(acc.domain),
+                int(acc.port),
+                int(acc.transport),
+                _b(acc.outbound_proxy),
+                _b(acc.stun_server),
+                1 if acc.ice_enabled else 0,
+                1 if acc.enabled else 0,
+                int(acc.expires),
+                1 if acc.is_default else 0,
+            )
+        )
+
+    def remove_account(self, account_id: int) -> None:
+        self.lib.zphone_engine_remove_account(self._handle, account_id)
+
+    def set_default_account(self, account_id: int) -> None:
+        self.lib.zphone_engine_set_default_account(self._handle, account_id)
+
+    def refresh_registers(self) -> None:
+        self.lib.zphone_engine_refresh_registers(self._handle)
+
+    def call(self, account_id: int, target_uri: str, with_video: bool, encryption: int) -> int:
+        return int(
+            self.lib.zphone_engine_call(
+                self._handle, account_id, _b(target_uri), 1 if with_video else 0, encryption
+            )
+        )
+
+    def accept_call(self, call_id: int, with_video: bool) -> int:
+        return int(self.lib.zphone_engine_accept_call(self._handle, call_id, 1 if with_video else 0))
+
+    def decline_call(self, call_id: int) -> int:
+        return int(self.lib.zphone_engine_decline_call(self._handle, call_id))
+
+    def hangup_call(self, call_id: int) -> int:
+        return int(self.lib.zphone_engine_hangup_call(self._handle, call_id))
+
+    def pause_call(self, call_id: int) -> int:
+        return int(self.lib.zphone_engine_pause_call(self._handle, call_id))
+
+    def resume_call(self, call_id: int) -> int:
+        return int(self.lib.zphone_engine_resume_call(self._handle, call_id))
+
+    def set_call_video(self, call_id: int, enable_video: bool) -> int:
+        return int(self.lib.zphone_engine_set_call_video(self._handle, call_id, 1 if enable_video else 0))
+
+    def set_camera_enabled(self, call_id: int, enable: bool) -> int:
+        return int(self.lib.zphone_engine_set_camera_enabled(self._handle, call_id, 1 if enable else 0))
+
+    def send_dtmf(self, call_id: int, digit: str) -> int:
+        if not digit:
+            return -1
+        return int(self.lib.zphone_engine_send_dtmf(self._handle, call_id, digit[0].encode("ascii")))
+
+    def blind_transfer(self, call_id: int, target_uri: str) -> int:
+        return int(self.lib.zphone_engine_blind_transfer(self._handle, call_id, _b(target_uri)))
+
+    def attended_transfer(self, call_id: int, dest_call_id: int) -> int:
+        return int(self.lib.zphone_engine_attended_transfer(self._handle, call_id, dest_call_id))
+
+    def start_recording(self, call_id: int, filepath: str) -> int:
+        return int(self.lib.zphone_engine_start_recording(self._handle, call_id, _b(filepath)))
+
+    def stop_recording(self, call_id: int) -> int:
+        return int(self.lib.zphone_engine_stop_recording(self._handle, call_id))
+
+    def set_zrtp_verified(self, call_id: int, verified: bool) -> int:
+        return int(self.lib.zphone_engine_set_zrtp_verified(self._handle, call_id, 1 if verified else 0))
+
+    def set_mic_muted(self, muted: bool) -> None:
+        self.lib.zphone_engine_set_mic_muted(self._handle, 1 if muted else 0)
+
+    def is_mic_muted(self) -> bool:
+        return bool(self.lib.zphone_engine_is_mic_muted(self._handle))
+
+    def set_video_preview(self, enabled: bool) -> None:
+        self.lib.zphone_engine_set_video_preview(self._handle, 1 if enabled else 0)
+
+    def send_message(self, account_id: int, peer_uri: str, text: str) -> int:
+        return int(self.lib.zphone_engine_send_message(self._handle, account_id, _b(peer_uri), _b(text)))
+
+    def get_audio_devices(self) -> List[AudioDevice]:
+        ptr = self.lib.zphone_engine_get_audio_devices_json(self._handle)
+        if not ptr:
+            return []
+        try:
+            raw = ctypes.cast(ptr, ctypes.c_char_p).value
+            items = json.loads(_s(raw) or "[]")
+            return [
+                AudioDevice(
+                    id=item.get("id", ""),
+                    name=item.get("name", ""),
+                    driver=item.get("driver", ""),
+                    can_capture=bool(item.get("can_capture", False)),
+                    can_play=bool(item.get("can_play", False)),
+                )
+                for item in items
+            ]
+        finally:
+            self.lib.zphone_engine_free_string(ptr)
+
+    def set_audio_input(self, device_id: str) -> None:
+        self.lib.zphone_engine_set_audio_input(self._handle, _b(device_id))
+
+    def set_audio_output(self, device_id: str) -> None:
+        self.lib.zphone_engine_set_audio_output(self._handle, _b(device_id))
+
+    def set_ringer_device(self, device_id: str) -> None:
+        self.lib.zphone_engine_set_ringer_device(self._handle, _b(device_id))
+
+    def get_video_devices(self) -> List[str]:
+        ptr = self.lib.zphone_engine_get_video_devices_json(self._handle)
+        if not ptr:
+            return []
+        try:
+            raw = ctypes.cast(ptr, ctypes.c_char_p).value
+            return list(json.loads(_s(raw) or "[]"))
+        finally:
+            self.lib.zphone_engine_free_string(ptr)
+
+    def set_video_device(self, device_name: str) -> None:
+        self.lib.zphone_engine_set_video_device(self._handle, _b(device_name))
+
+    def get_codecs(self, is_video: bool) -> List[CodecInfo]:
+        ptr = self.lib.zphone_engine_get_codecs_json(self._handle, 1 if is_video else 0)
+        if not ptr:
+            return []
+        try:
+            raw = ctypes.cast(ptr, ctypes.c_char_p).value
+            items = json.loads(_s(raw) or "[]")
+            return [
+                CodecInfo(
+                    mime=item.get("mime", ""),
+                    clock_rate=int(item.get("clock_rate", 0)),
+                    channels=int(item.get("channels", 1)),
+                    enabled=bool(item.get("enabled", False)),
+                    is_video=is_video,
+                    description=item.get("description", ""),
+                )
+                for item in items
+            ]
+        finally:
+            self.lib.zphone_engine_free_string(ptr)
+
+    def set_codec_enabled(
+        self, is_video: bool, mime: str, clock_rate: int, channels: int, enabled: bool
+    ) -> int:
+        return int(
+            self.lib.zphone_engine_set_codec_enabled(
+                self._handle,
+                1 if is_video else 0,
+                _b(mime),
+                int(clock_rate),
+                int(channels),
+                1 if enabled else 0,
+            )
+        )
+
+    def poll_video_frame(self, stream_kind: int) -> Optional[Tuple[bytes, int, int, int]]:
+        buf = self._frame_bufs[stream_kind]
+        w = ctypes.c_int(0)
+        h = ctypes.c_int(0)
+        stride = ctypes.c_int(0)
+        rc = self.lib.zphone_engine_poll_video_frame(
+            self._handle,
+            stream_kind,
+            buf,
+            len(buf),
+            ctypes.byref(w),
+            ctypes.byref(h),
+            ctypes.byref(stride),
+            ctypes.byref(self._frame_seqs[stream_kind]),
+        )
+        if rc == 1 and w.value > 0 and h.value > 0:
+            size = stride.value * h.value
+            return (buf.raw[:size], w.value, h.value, stride.value)
+        return None
+
+
+# =============================================================================
+# Demo / Preview Engine (runs without liblinphone-dev compiled yet)
+# =============================================================================
+class DemoEngine:
+    """Simulated SIP/ZRTP/Video engine for testing and previewing UI before building C core."""
+
+    is_demo = True
+
+    def __init__(self, controller: "PhoneController") -> None:
+        self.controller = controller
+        self._next_call_id = 100
+        self._next_msg_id = 1000
+        self._mic_muted = False
+        self._preview_enabled = False
+        self._calls: Dict[int, dict] = {}
+        self._frame_tick = 0
+        self._last_stats_ts = 0.0
+        self._demo_codecs: List[CodecInfo] = [
+            CodecInfo("opus", 48000, 2, True, False, "Opus wideband audio"),
+            CodecInfo("G722", 8000, 1, True, False, "G.722 HD audio"),
+            CodecInfo("PCMA", 8000, 1, True, False, "G.711 A-law"),
+            CodecInfo("PCMU", 8000, 1, True, False, "G.711 u-law"),
+            CodecInfo("G729", 8000, 1, False, False, "G.729 low-bitrate"),
+            CodecInfo("GSM", 8000, 1, False, False, "GSM 06.10"),
+            CodecInfo("VP8", 90000, 0, True, True, "VP8 video"),
+            CodecInfo("H264", 90000, 0, True, True, "H.264 / AVC video"),
+        ]
+
+    def start(self) -> int:
+        return 0
+
+    def iterate(self) -> None:
+        now = time.time()
+        if now - self._last_stats_ts >= 1.0:
+            self._last_stats_ts = now
+            for cid, info in list(self._calls.items()):
+                if info["state"] == "streams_running":
+                    dur = int(now - info["connected_at"])
+                    self.controller._handle_call_stats(
+                        cid, dur, 24.5, 0.0, 2.1, 64.2 if not info["video"] else 620.0,
+                        63.8 if not info["video"] else 580.0, "AES-256-CFB", "ECDH-X25519"
+                    )
+
+    def destroy(self) -> None:
+        self._calls.clear()
+
+    def set_media_encryption(self, encryption: int, mandatory: bool) -> None:
+        pass
+
+    def set_nat_policy(self, stun_server: str, ice_enabled: bool) -> None:
+        pass
+
+    def set_ringtone(self, ring_path: str) -> None:
+        pass
+
+    def set_recordings_dir(self, recordings_dir: str) -> None:
+        Path(recordings_dir).mkdir(parents=True, exist_ok=True)
+
+    def sync_account(self, acc: SipAccount) -> int:
+        if acc.enabled:
+            _schedule_once(
+                250,
+                lambda: self.controller._handle_registration_state(
+                    acc.id, "ok", "Demo mode (native engine not loaded)"
+                ),
+            )
+        else:
+            self.controller._handle_registration_state(acc.id, "cleared", "Disabled")
+        return 0
+
+    def remove_account(self, account_id: int) -> None:
+        pass
+
+    def set_default_account(self, account_id: int) -> None:
+        pass
+
+    def refresh_registers(self) -> None:
+        for acc in self.controller.storage.list_accounts():
+            self.sync_account(acc)
+
+    def call(self, account_id: int, target_uri: str, with_video: bool, encryption: int) -> int:
+        self._next_call_id += 1
+        cid = self._next_call_id
+        norm = normalize_sip_uri(target_uri, "demo.local")
+        disp = extract_display_fallback(norm)
+        self._calls[cid] = {
+            "account_id": account_id,
+            "uri": norm,
+            "disp": disp,
+            "dir": "outgoing",
+            "video": with_video,
+            "camera": with_video,
+            "state": "outgoing_init",
+            "sas": "K9X4",
+            "verified": False,
+            "connected_at": time.time(),
+        }
+        self.controller._handle_call_state(cid, account_id, "outgoing_init", "outgoing", norm, disp, with_video, False, "Dialing...")
+
+        def _ring():
+            if cid in self._calls and self._calls[cid]["state"] == "outgoing_init":
+                self._calls[cid]["state"] = "ringing"
+                self.controller._handle_call_state(cid, account_id, "ringing", "outgoing", norm, disp, with_video, False, "Ringing...")
+            return False
+
+        def _connect():
+            if cid in self._calls and self._calls[cid]["state"] == "ringing":
+                self._calls[cid]["state"] = "streams_running"
+                self._calls[cid]["connected_at"] = time.time()
+                self.controller._handle_call_state(cid, account_id, "streams_running", "outgoing", norm, disp, with_video, with_video, "Connected (Demo)")
+                self.controller._handle_call_encryption(
+                    cid, "ZRTP", True, self._calls[cid]["sas"], self._calls[cid]["verified"],
+                    "AES-256-CFB", "ECDH-X25519"
+                )
+            return False
+
+        _schedule_once(350, _ring)
+        _schedule_once(1200, _connect)
+        return cid
+
+    def simulate_incoming_call(self, uri: str = "sip:alice@demo.local", name: str = "Alice (Demo)", with_video: bool = True) -> int:
+        self._next_call_id += 1
+        cid = self._next_call_id
+        self._calls[cid] = {
+            "account_id": 0,
+            "uri": uri,
+            "disp": name,
+            "dir": "incoming",
+            "video": with_video,
+            "camera": with_video,
+            "state": "incoming",
+            "sas": "M7Q2",
+            "verified": False,
+            "connected_at": time.time(),
+        }
+        self.controller._handle_call_state(
+            cid, 0, "incoming", "incoming", uri, name, False, with_video, "Incoming call (Demo)"
+        )
+        return cid
+
+    def accept_call(self, call_id: int, with_video: bool) -> int:
+        info = self._calls.get(call_id)
+        if not info:
+            return -1
+        info["video"] = with_video
+        info["camera"] = with_video
+        info["state"] = "streams_running"
+        info["connected_at"] = time.time()
+        self.controller._handle_call_state(
+            call_id, info["account_id"], "streams_running", info["dir"], info["uri"], info["disp"],
+            with_video, with_video, "Connected (Demo)"
+        )
+        self.controller._handle_call_encryption(
+            call_id, "ZRTP", True, info["sas"], info["verified"], "AES-256-CFB", "ECDH-X25519"
+        )
+        return 0
+
+    def decline_call(self, call_id: int) -> int:
+        return self._finish_call(call_id, "Declined")
+
+    def hangup_call(self, call_id: int) -> int:
+        return self._finish_call(call_id, "Call ended")
+
+    def _finish_call(self, call_id: int, msg: str) -> int:
+        info = self._calls.pop(call_id, None)
+        if not info:
+            return -1
+        self.controller._handle_call_state(
+            call_id, info["account_id"], "end", info["dir"], info["uri"], info["disp"],
+            info["video"], False, msg
+        )
+        self.controller._handle_call_state(
+            call_id, info["account_id"], "released", info["dir"], info["uri"], info["disp"],
+            False, False, msg
+        )
+        return 0
+
+    def pause_call(self, call_id: int) -> int:
+        info = self._calls.get(call_id)
+        if not info:
+            return -1
+        info["state"] = "paused"
+        self.controller._handle_call_state(
+            call_id, info["account_id"], "paused", info["dir"], info["uri"], info["disp"],
+            info["video"], info["video"], "On hold"
+        )
+        return 0
+
+    def resume_call(self, call_id: int) -> int:
+        info = self._calls.get(call_id)
+        if not info:
+            return -1
+        info["state"] = "streams_running"
+        self.controller._handle_call_state(
+            call_id, info["account_id"], "streams_running", info["dir"], info["uri"], info["disp"],
+            info["video"], info["video"], "Resumed"
+        )
+        return 0
+
+    def set_call_video(self, call_id: int, enable_video: bool) -> int:
+        info = self._calls.get(call_id)
+        if not info:
+            return -1
+        info["video"] = enable_video
+        info["camera"] = enable_video
+        self.controller._handle_call_state(
+            call_id, info["account_id"], info["state"], info["dir"], info["uri"], info["disp"],
+            enable_video, enable_video, "Video updated"
+        )
+        return 0
+
+    def set_camera_enabled(self, call_id: int, enable: bool) -> int:
+        info = self._calls.get(call_id)
+        if info:
+            info["camera"] = enable
+        return 0
+
+    def send_dtmf(self, call_id: int, digit: str) -> int:
+        return 0
+
+    def blind_transfer(self, call_id: int, target_uri: str) -> int:
+        return self._finish_call(call_id, f"Transferred to {target_uri}")
+
+    def attended_transfer(self, call_id: int, dest_call_id: int) -> int:
+        self._finish_call(call_id, "Attended transfer completed")
+        self._finish_call(dest_call_id, "Attended transfer completed")
+        return 0
+
+    def start_recording(self, call_id: int, filepath: str) -> int:
+        return 0
+
+    def stop_recording(self, call_id: int) -> int:
+        return 0
+
+    def set_zrtp_verified(self, call_id: int, verified: bool) -> int:
+        info = self._calls.get(call_id)
+        if not info:
+            return -1
+        info["verified"] = verified
+        self.controller._handle_call_encryption(
+            call_id, "ZRTP", True, info["sas"], verified, "AES-256-CFB", "ECDH-X25519"
+        )
+        return 0
+
+    def set_mic_muted(self, muted: bool) -> None:
+        self._mic_muted = muted
+
+    def is_mic_muted(self) -> bool:
+        return self._mic_muted
+
+    def set_video_preview(self, enabled: bool) -> None:
+        self._preview_enabled = enabled
+
+    def send_message(self, account_id: int, peer_uri: str, text: str) -> int:
+        self._next_msg_id += 1
+        mid = self._next_msg_id
+        norm = normalize_sip_uri(peer_uri, "demo.local")
+        _schedule_once(
+            200,
+            lambda: self.controller._handle_message_state(mid, "delivered"),
+        )
+        _schedule_once(
+            900,
+            lambda: self.controller._handle_message_received(
+                account_id,
+                norm,
+                extract_display_fallback(norm),
+                "sip:me@demo.local",
+                f"[Demo SIP MESSAGE echo] {text}",
+                int(time.time()),
+            ),
+        )
+        return mid
+
+    def get_audio_devices(self) -> List[AudioDevice]:
+        return [
+            AudioDevice("pulse:default", "Default PipeWire / PulseAudio", "PulseAudio", True, True),
+            AudioDevice("alsa:hdmi", "Built-in Audio Stereo", "ALSA", False, True),
+            AudioDevice("pulse:mic", "Built-in Microphone", "PulseAudio", True, False),
+        ]
+
+    def set_audio_input(self, device_id: str) -> None:
+        pass
+
+    def set_audio_output(self, device_id: str) -> None:
+        pass
+
+    def set_ringer_device(self, device_id: str) -> None:
+        pass
+
+    def get_video_devices(self) -> List[str]:
+        return ["V4L2: /dev/video0 (Demo Camera)", "StaticImage: No picture"]
+
+    def set_video_device(self, device_name: str) -> None:
+        pass
+
+    def get_codecs(self, is_video: bool) -> List[CodecInfo]:
+        return [c for c in self._demo_codecs if c.is_video == is_video]
+
+    def set_codec_enabled(
+        self, is_video: bool, mime: str, clock_rate: int, channels: int, enabled: bool
+    ) -> int:
+        for c in self._demo_codecs:
+            if (
+                c.is_video == is_video
+                and c.mime.lower() == mime.lower()
+                and c.clock_rate == clock_rate
+                and c.channels == channels
+            ):
+                c.enabled = enabled
+                return 0
+        return -1
+
+    def poll_video_frame(self, stream_kind: int) -> Optional[Tuple[bytes, int, int, int]]:
+        has_video_call = any(
+            c["state"] == "streams_running" and c["video"] for c in self._calls.values()
+        )
+        if stream_kind == VIDEO_REMOTE and not has_video_call:
+            return None
+        if stream_kind == VIDEO_PREVIEW and not (has_video_call or self._preview_enabled):
+            return None
+
+        self._frame_tick += 1
+        w, h = (320, 180) if stream_kind == VIDEO_REMOTE else (160, 90)
+        t = self._frame_tick * 0.08
+        data = bytearray(w * h * 3)
+        # Smooth animated gradient wave pattern
+        for y in range(h):
+            yf = y / h
+            row_off = y * w * 3
+            for x in range(w):
+                xf = x / w
+                idx = row_off + x * 3
+                if stream_kind == VIDEO_REMOTE:
+                    r = int(45 + 35 * math.sin(xf * 4.0 + t))
+                    g = int(75 + 45 * math.cos(yf * 3.5 - t * 0.7))
+                    b = int(125 + 65 * math.sin((xf + yf) * 3.0 + t * 0.5))
+                else:
+                    r = int(70 + 40 * math.cos(xf * 5.0 - t))
+                    g = int(105 + 40 * math.sin(yf * 4.0 + t))
+                    b = int(95 + 35 * math.cos((xf - yf) * 4.0 + t))
+                data[idx] = max(0, min(255, r))
+                data[idx + 1] = max(0, min(255, g))
+                data[idx + 2] = max(0, min(255, b))
+        return (bytes(data), w, h, w * 3)
+
+
+# =============================================================================
+# Central Phone Controller
+# =============================================================================
+class PhoneController:
+    """High-level application controller coordinating Engine, SQLite Storage, and UI observers."""
+
+    def __init__(self, storage: Storage, force_demo: bool = False) -> None:
+        self.storage = storage
+        self.data_dir = storage.db_path.parent
+        self.recordings_dir = Path(
+            self.storage.get_setting("recordings_dir", str(self.data_dir / "recordings"))
+        )
+        self.recordings_dir.mkdir(parents=True, exist_ok=True)
+
+        self._listeners: Dict[str, List[Callable]] = {}
+        self.active_calls: Dict[int, ActiveCall] = {}
+        self.selected_call_id: Optional[int] = None
+        self.reg_states: Dict[int, Tuple[str, str]] = {}
+        self._iterate_source_id: Optional[int] = None
+
+        self.engine_error: str = ""
+        lib_path = None if force_demo else find_engine_library()
+        if lib_path:
+            try:
+                self.engine = NativeEngine(lib_path, self.data_dir, self)
+            except Exception as exc:
+                self.engine_error = str(exc)
+                self.engine = DemoEngine(self)
+        else:
+            if not force_demo:
+                self.engine_error = (
+                    "Нативный движок libzphone_engine.so ещё не собран. "
+                    "Запущен демо-режим. Для реальных SIP/ZRTP-звонков выполните: "
+                    "./scripts/install_deps.sh && ./scripts/build.sh"
+                )
+            self.engine = DemoEngine(self)
+
+    @property
+    def is_demo(self) -> bool:
+        return bool(getattr(self.engine, "is_demo", False))
+
+    # Event pub/sub
+    def subscribe(self, event: str, callback: Callable) -> None:
+        self._listeners.setdefault(event, []).append(callback)
+
+    def emit(self, event: str, *args, **kwargs) -> None:
+        for cb in list(self._listeners.get(event, [])):
+            try:
+                cb(*args, **kwargs)
+            except Exception as exc:
+                print(f"[ZPhone] Listener error on '{event}': {exc}")
+
+    # Lifecycle
+    def start(self) -> None:
+        self.engine.set_recordings_dir(str(self.recordings_dir))
+        enc = int(self.storage.get_setting("default_encryption", str(ENC_ZRTP)))
+        mandatory = self.storage.get_setting("mandatory_encryption", "0") == "1"
+        self.engine.set_media_encryption(enc, mandatory)
+
+        stun = self.storage.get_setting("global_stun", "")
+        ice = self.storage.get_setting("global_ice", "1") == "1"
+        self.engine.set_nat_policy(stun, ice)
+
+        ring = self.storage.get_setting("ringtone_path", "")
+        if ring:
+            self.engine.set_ringtone(ring)
+
+        self.engine.start()
+        self.sync_all_accounts()
+        self.apply_saved_devices()
+        self.apply_saved_codecs()
+
+        if self._iterate_source_id is None:
+            self._iterate_source_id = _schedule_repeat(20, self._on_iterate_tick)
+
+    def _on_iterate_tick(self) -> bool:
+        self.engine.iterate()
+        return True
+
+    def stop(self) -> None:
+        if self._iterate_source_id is not None:
+            _cancel_timer(self._iterate_source_id)
+            self._iterate_source_id = None
+        for cid in list(self.active_calls.keys()):
+            try:
+                self.engine.hangup_call(cid)
+            except Exception:
+                pass
+        self.engine.destroy()
+
+    # Accounts
+    def sync_all_accounts(self) -> None:
+        for acc in self.storage.list_accounts():
+            self.engine.sync_account(acc)
+        self.emit("accounts_changed")
+
+    def save_account(self, acc: SipAccount) -> SipAccount:
+        saved = self.storage.save_account(acc)
+        self.engine.sync_account(saved)
+        if saved.is_default:
+            self.engine.set_default_account(saved.id)
+        self.emit("accounts_changed")
+        return saved
+
+    def delete_account(self, account_id: int) -> None:
+        self.engine.remove_account(account_id)
+        self.reg_states.pop(account_id, None)
+        self.storage.delete_account(account_id)
+        self.emit("accounts_changed")
+
+    def set_default_account(self, account_id: int) -> None:
+        self.storage.set_default_account(account_id)
+        self.engine.set_default_account(account_id)
+        self.emit("accounts_changed")
+
+    def get_accounts_with_status(self) -> List[SipAccount]:
+        accounts = self.storage.list_accounts()
+        for acc in accounts:
+            st, msg = self.reg_states.get(acc.id, ("none", ""))
+            acc.reg_state = st
+            acc.reg_message = msg
+        return accounts
+
+    # Devices & settings
+    def apply_saved_devices(self) -> None:
+        in_dev = self.storage.get_setting("audio_input_id", "")
+        out_dev = self.storage.get_setting("audio_output_id", "")
+        ring_dev = self.storage.get_setting("audio_ringer_id", "")
+        vid_dev = self.storage.get_setting("video_device", "")
+        if in_dev:
+            self.engine.set_audio_input(in_dev)
+        if out_dev:
+            self.engine.set_audio_output(out_dev)
+        if ring_dev:
+            self.engine.set_ringer_device(ring_dev)
+        if vid_dev:
+            self.engine.set_video_device(vid_dev)
+
+    def get_codecs(self, is_video: bool) -> List[CodecInfo]:
+        return self.engine.get_codecs(is_video)
+
+    def set_codec_enabled(self, codec: CodecInfo, enabled: bool) -> None:
+        self.engine.set_codec_enabled(
+            codec.is_video, codec.mime, codec.clock_rate, codec.channels, enabled
+        )
+        codec.enabled = enabled
+        raw = self.storage.get_setting("codec_prefs", "{}")
+        try:
+            prefs = json.loads(raw) if raw else {}
+        except Exception:
+            prefs = {}
+        prefs[codec.key] = bool(enabled)
+        self.storage.set_setting("codec_prefs", json.dumps(prefs))
+
+    def apply_saved_codecs(self) -> None:
+        raw = self.storage.get_setting("codec_prefs", "")
+        if not raw:
+            return
+        try:
+            prefs = json.loads(raw)
+        except Exception:
+            return
+        for is_video in (False, True):
+            for c in self.engine.get_codecs(is_video):
+                if c.key in prefs:
+                    self.engine.set_codec_enabled(
+                        is_video, c.mime, c.clock_rate, c.channels, bool(prefs[c.key])
+                    )
+
+    # Call actions
+    def make_call(self, target: str, with_video: bool = False, account_id: Optional[int] = None) -> int:
+        acc = (
+            self.storage.get_account(account_id)
+            if account_id
+            else self.storage.get_default_account()
+        )
+        domain = acc.domain if acc else ""
+        norm = normalize_sip_uri(target, domain)
+        if not norm:
+            return -1
+        acc_id = acc.id if acc else 0
+        enc = acc.encryption if acc else int(self.storage.get_setting("default_encryption", str(ENC_ZRTP)))
+        cid = self.engine.call(acc_id, norm, with_video, enc)
+        if cid > 0:
+            self.selected_call_id = cid
+        return cid
+
+    def accept_call(self, call_id: int, with_video: bool = False) -> None:
+        self.selected_call_id = call_id
+        self.engine.accept_call(call_id, with_video)
+
+    def decline_call(self, call_id: int) -> None:
+        self.engine.decline_call(call_id)
+
+    def hangup_call(self, call_id: int) -> None:
+        self.engine.hangup_call(call_id)
+
+    def toggle_hold(self, call_id: int) -> None:
+        call = self.active_calls.get(call_id)
+        if not call:
+            return
+        if call.is_paused:
+            self.engine.resume_call(call_id)
+        else:
+            self.engine.pause_call(call_id)
+
+    def toggle_mute(self) -> bool:
+        muted = not self.engine.is_mic_muted()
+        self.engine.set_mic_muted(muted)
+        self.emit("mic_muted_changed", muted)
+        return muted
+
+    def is_mic_muted(self) -> bool:
+        return self.engine.is_mic_muted()
+
+    def toggle_video(self, call_id: int) -> None:
+        call = self.active_calls.get(call_id)
+        if not call:
+            return
+        self.engine.set_call_video(call_id, not call.has_video)
+
+    def toggle_camera(self, call_id: int) -> None:
+        call = self.active_calls.get(call_id)
+        if not call:
+            return
+        new_state = not call.camera_enabled
+        call.camera_enabled = new_state
+        self.engine.set_camera_enabled(call_id, new_state)
+        self.emit("calls_changed")
+
+    def send_dtmf(self, call_id: int, digit: str) -> None:
+        self.engine.send_dtmf(call_id, digit)
+
+    def blind_transfer(self, call_id: int, target_uri: str) -> int:
+        acc = self.storage.get_default_account()
+        norm = normalize_sip_uri(target_uri, acc.domain if acc else "")
+        return self.engine.blind_transfer(call_id, norm)
+
+    def attended_transfer(self, call_id: int, dest_call_id: int) -> int:
+        return self.engine.attended_transfer(call_id, dest_call_id)
+
+    def toggle_recording(self, call_id: int) -> bool:
+        call = self.active_calls.get(call_id)
+        if not call:
+            return False
+        if call.is_recording:
+            self.engine.stop_recording(call_id)
+            call.is_recording = False
+        else:
+            ts = time.strftime("%Y%m%d_%H%M%S")
+            safe_peer = "".join(c if c.isalnum() else "_" for c in call.remote_name)[:24]
+            rec_path = str(self.recordings_dir / f"call_{ts}_{safe_peer}.mkv")
+            call.recording_path = rec_path
+            self.engine.start_recording(call_id, rec_path)
+            call.is_recording = True
+        self.emit("calls_changed")
+        return call.is_recording
+
+    def set_zrtp_verified(self, call_id: int, verified: bool) -> None:
+        self.engine.set_zrtp_verified(call_id, verified)
+
+    # SIP MESSAGE
+    def send_sip_message(self, peer_uri: str, text: str, account_id: Optional[int] = None) -> Optional[ChatMessage]:
+        text = text.strip()
+        if not text:
+            return None
+        acc = (
+            self.storage.get_account(account_id)
+            if account_id
+            else self.storage.get_default_account()
+        )
+        domain = acc.domain if acc else ""
+        norm = normalize_sip_uri(peer_uri, domain)
+        if not norm:
+            return None
+        acc_id = acc.id if acc else 0
+        engine_msg_id = self.engine.send_message(acc_id, norm, text)
+        msg = ChatMessage(
+            account_id=acc_id,
+            peer_uri=norm,
+            peer_name=self.storage.resolve_name(norm),
+            direction="out",
+            body=text,
+            timestamp=int(time.time()),
+            status="in_progress" if engine_msg_id > 0 else "not_delivered",
+            is_read=True,
+            engine_msg_id=max(0, engine_msg_id),
+        )
+        saved = self.storage.add_message(msg)
+        self.emit("messages_changed", norm)
+        return saved
+
+    # =========================================================================
+    # Engine Callback Handlers
+    # =========================================================================
+    def _handle_registration_state(self, account_id: int, state: str, message: str) -> None:
+        self.reg_states[account_id] = (state, message)
+        self.emit("registration_changed", account_id, state, message)
+        self.emit("accounts_changed")
+
+    def _handle_call_state(
+        self,
+        call_id: int,
+        account_id: int,
+        state: str,
+        direction: str,
+        remote_uri: str,
+        remote_display: str,
+        has_video: bool,
+        remote_video: bool,
+        message: str,
+    ) -> None:
+        norm_uri = normalize_sip_uri(remote_uri)
+        resolved_name = self.storage.resolve_name(norm_uri, remote_display)
+
+        call = self.active_calls.get(call_id)
+        if call is None and state not in ("end", "released", "error"):
+            call = ActiveCall(
+                call_id=call_id,
+                account_id=account_id,
+                direction=direction,
+                remote_uri=norm_uri,
+                remote_name=resolved_name,
+            )
+            self.active_calls[call_id] = call
+            if self.selected_call_id is None:
+                self.selected_call_id = call_id
+
+        if call is not None:
+            call.state = state
+            call.remote_uri = norm_uri or call.remote_uri
+            call.remote_name = resolved_name or call.remote_name
+            call.has_video = has_video
+            call.remote_video = remote_video
+            call.is_paused = state in ("paused", "pausing")
+            call.last_message = message
+
+            if state in ("connected", "streams_running") and call.connected_at is None:
+                call.connected_at = int(time.time())
+
+            if state == "incoming":
+                self.emit("incoming_call", call)
+
+            if state in ("end", "error", "released") and not call.logged:
+                call.logged = True
+                if call.connected_at is not None:
+                    dur = max(call.duration_sec, int(time.time()) - call.connected_at)
+                    status = "answered"
+                elif state == "error":
+                    dur = 0
+                    status = "failed"
+                elif call.direction == "incoming":
+                    dur = 0
+                    status = "declined" if "declin" in message.lower() else "missed"
+                else:
+                    dur = 0
+                    status = "missed"
+
+                rec = CallRecord(
+                    account_id=call.account_id,
+                    direction=call.direction,
+                    remote_uri=call.remote_uri,
+                    remote_name=call.remote_name,
+                    started_at=call.started_at,
+                    duration_sec=dur,
+                    status=status,
+                    has_video=call.has_video or call.remote_video,
+                    encryption=call.encryption_mode,
+                    zrtp_verified=call.sas_verified,
+                    recording_path=call.recording_path if call.is_recording else "",
+                )
+                self.storage.add_call_record(rec)
+                self.emit("history_changed")
+
+            if state == "released":
+                self.active_calls.pop(call_id, None)
+                if self.selected_call_id == call_id:
+                    self.selected_call_id = next(iter(self.active_calls.keys()), None)
+
+        self.emit("calls_changed")
+
+    def _handle_call_encryption(
+        self,
+        call_id: int,
+        mode: str,
+        encrypted: bool,
+        sas_token: str,
+        sas_verified: bool,
+        cipher_algo: str,
+        key_agreement: str,
+    ) -> None:
+        call = self.active_calls.get(call_id)
+        if not call:
+            return
+        call.encryption_mode = mode
+        call.encrypted = encrypted
+        call.sas_token = sas_token
+        call.sas_verified = sas_verified
+        if cipher_algo:
+            call.cipher_algo = cipher_algo
+        if key_agreement:
+            call.key_agreement = key_agreement
+        self.emit("call_encryption_changed", call)
+        self.emit("calls_changed")
+
+    def _handle_call_stats(
+        self,
+        call_id: int,
+        duration_sec: int,
+        rtt_ms: float,
+        loss_rate: float,
+        jitter_ms: float,
+        down_kbps: float,
+        up_kbps: float,
+        cipher_algo: str,
+        key_agreement: str,
+    ) -> None:
+        call = self.active_calls.get(call_id)
+        if not call:
+            return
+        call.duration_sec = duration_sec
+        call.rtt_ms = rtt_ms
+        call.loss_rate = loss_rate
+        call.jitter_ms = jitter_ms
+        call.down_kbps = down_kbps
+        call.up_kbps = up_kbps
+        if cipher_algo:
+            call.cipher_algo = cipher_algo
+        if key_agreement:
+            call.key_agreement = key_agreement
+        self.emit("call_stats_updated", call)
+
+    def _handle_message_received(
+        self,
+        account_id: int,
+        from_uri: str,
+        from_display: str,
+        to_uri: str,
+        text: str,
+        timestamp: int,
+    ) -> None:
+        norm_from = normalize_sip_uri(from_uri)
+        name = self.storage.resolve_name(norm_from, from_display)
+        msg = ChatMessage(
+            account_id=account_id,
+            peer_uri=norm_from,
+            peer_name=name,
+            direction="in",
+            body=text,
+            timestamp=timestamp or int(time.time()),
+            status="received",
+            is_read=False,
+        )
+        saved = self.storage.add_message(msg)
+        self.emit("message_received", saved)
+        self.emit("messages_changed", norm_from)
+
+    def _handle_message_state(self, msg_id: int, state: str) -> None:
+        self.storage.update_message_status_by_engine_id(msg_id, state)
+        self.emit("messages_changed", "")
+
+    def _handle_dtmf_received(self, call_id: int, dtmf: str) -> None:
+        self.emit("dtmf_received", call_id, dtmf)

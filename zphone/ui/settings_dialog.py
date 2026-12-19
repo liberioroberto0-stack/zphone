@@ -1,0 +1,609 @@
+from __future__ import annotations
+
+from typing import Callable, List, Optional
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, GLib, Gtk
+
+from ..engine_bridge import PhoneController, VIDEO_PREVIEW
+from ..models import (
+    AudioDevice,
+    CodecInfo,
+    ENC_DTLS,
+    ENC_NONE,
+    ENC_SRTP,
+    ENC_ZRTP,
+    SipAccount,
+    TRANSPORT_LABELS,
+    TRANSPORT_TCP,
+    TRANSPORT_TLS,
+    TRANSPORT_UDP,
+)
+
+ENC_OPTIONS = [
+    (ENC_ZRTP, "ZRTP (рекомендуется — E2E с SAS-кодом)"),
+    (ENC_SRTP, "SRTP (SDES)"),
+    (ENC_DTLS, "DTLS-SRTP"),
+    (ENC_NONE, "Без шифрования"),
+]
+
+TRANSPORT_OPTIONS = [
+    (TRANSPORT_TLS, "TLS"),
+    (TRANSPORT_TCP, "TCP"),
+    (TRANSPORT_UDP, "UDP"),
+]
+
+REG_STATE_RU = {
+    "ok": "Подключён",
+    "progress": "Подключение...",
+    "failed": "Ошибка",
+    "cleared": "Отключён",
+    "none": "Не зарегистрирован",
+}
+
+
+class SettingsDialog(Adw.PreferencesWindow):
+    """Multi-page Libadwaita PreferencesWindow for SIP Accounts, Audio/Video devices, and ZRTP/General settings."""
+
+    def __init__(
+        self,
+        parent: Gtk.Window,
+        controller: PhoneController,
+        on_settings_updated: Callable[[], None],
+    ) -> None:
+        super().__init__(
+            title="Настройки ZPhone",
+            transient_for=parent,
+            modal=True,
+        )
+        self.set_default_size(680, 620)
+        self.controller = controller
+        self.on_settings_updated = on_settings_updated
+        self._preview_timer_id: Optional[int] = None
+        self._preview_active = False
+
+        self._build_accounts_page()
+        self._build_media_page()
+        self._build_codecs_page()
+        self._build_security_general_page()
+
+        self.connect("close-request", self._on_close)
+
+    def _on_close(self, _win) -> bool:
+        self._stop_camera_preview()
+        self.on_settings_updated()
+        return False
+
+    # =========================================================================
+    # Page 1: Multi-Account SIP Manager
+    # =========================================================================
+    def _build_accounts_page(self) -> None:
+        page = Adw.PreferencesPage(
+            title="SIP-аккаунты",
+            icon_name="network-server-symbolic",
+        )
+
+        self.acc_group = Adw.PreferencesGroup(
+            title="Учётные записи SIP",
+            description="Поддерживается несколько SIP-серверов одновременно (UDP / TCP / TLS + ZRTP).",
+        )
+
+        hdr_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        refresh_btn = Gtk.Button(label="Переподключить")
+        refresh_btn.connect("clicked", lambda _b: self.controller.engine.refresh_registers())
+        hdr_box.append(refresh_btn)
+
+        add_btn = Gtk.Button(label="Добавить аккаунт")
+        add_btn.add_css_class("suggested-action")
+        add_btn.connect("clicked", lambda _b: self._open_account_editor(None))
+        hdr_box.append(add_btn)
+        self.acc_group.set_header_suffix(hdr_box)
+
+        page.add(self.acc_group)
+        self.add(page)
+        self._acc_rows: List[Gtk.Widget] = []
+        self._refresh_accounts_list()
+
+    def _refresh_accounts_list(self) -> None:
+        for r in self._acc_rows:
+            self.acc_group.remove(r)
+        self._acc_rows.clear()
+
+        accounts = self.controller.get_accounts_with_status()
+        if not accounts:
+            row = Adw.ActionRow(
+                title="Нет настроенных SIP-аккаунтов",
+                subtitle="Нажмите «Добавить аккаунт», чтобы подключиться к вашему SIP-серверу",
+            )
+            self.acc_group.add(row)
+            self._acc_rows.append(row)
+            return
+
+        for acc in accounts:
+            st_txt = REG_STATE_RU.get(acc.reg_state, acc.reg_state)
+            if acc.reg_message:
+                st_txt = f"{st_txt} ({acc.reg_message})"
+            tr_lbl = TRANSPORT_LABELS.get(acc.transport, "UDP")
+            tr_display = f"{tr_lbl}:{acc.port}" if acc.port and acc.port > 0 else f"{tr_lbl} (SRV)"
+            enc_lbl = next((lbl.split(" ")[0] for code, lbl in ENC_OPTIONS if code == acc.encryption), "ZRTP")
+            subtitle = f"{acc.aor}  •  {tr_display}  •  {enc_lbl}  •  {st_txt}"
+            title = acc.display_name or acc.username
+            if acc.is_default:
+                title += "  ★"
+
+            row = Adw.ActionRow(title=title, subtitle=subtitle)
+
+            dot = Gtk.Box()
+            dot.add_css_class("status-dot")
+            dot.add_css_class(f"status-{acc.reg_state if acc.reg_state in ('ok', 'progress', 'failed') else 'none'}")
+            dot.set_valign(Gtk.Align.CENTER)
+            row.add_prefix(dot)
+
+            if not acc.is_default:
+                def_btn = Gtk.Button(label="По умолчанию")
+                def_btn.add_css_class("flat")
+                def_btn.set_valign(Gtk.Align.CENTER)
+                def_btn.connect("clicked", self._on_set_default_account, acc.id)
+                row.add_suffix(def_btn)
+
+            edit_btn = Gtk.Button.new_from_icon_name("document-edit-symbolic")
+            edit_btn.add_css_class("flat")
+            edit_btn.set_valign(Gtk.Align.CENTER)
+            edit_btn.connect("clicked", lambda _b, a=acc: self._open_account_editor(a))
+            row.add_suffix(edit_btn)
+
+            del_btn = Gtk.Button.new_from_icon_name("user-trash-symbolic")
+            del_btn.add_css_class("flat")
+            del_btn.set_valign(Gtk.Align.CENTER)
+            del_btn.connect("clicked", self._on_delete_account, acc.id)
+            row.add_suffix(del_btn)
+
+            self.acc_group.add(row)
+            self._acc_rows.append(row)
+
+    def _on_set_default_account(self, _btn: Gtk.Button, account_id: int) -> None:
+        self.controller.set_default_account(account_id)
+        self._refresh_accounts_list()
+
+    def _on_delete_account(self, _btn: Gtk.Button, account_id: int) -> None:
+        self.controller.delete_account(account_id)
+        self._refresh_accounts_list()
+
+    def _open_account_editor(self, account: Optional[SipAccount]) -> None:
+        acc = account or SipAccount(port=0, transport=TRANSPORT_TLS, encryption=ENC_ZRTP)
+        win = Adw.Window(
+            title="Редактировать SIP-аккаунт" if acc.id else "Новый SIP-аккаунт",
+            modal=True,
+            transient_for=self,
+        )
+        win.set_default_size(480, 620)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        root.append(Adw.HeaderBar())
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_vexpand(True)
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        body.set_margin_top(14)
+        body.set_margin_bottom(14)
+        body.set_margin_start(16)
+        body.set_margin_end(16)
+
+        grp1 = Adw.PreferencesGroup(title="Основные данные")
+        disp_row = Adw.EntryRow(title="Отображаемое имя", text=acc.display_name)
+        user_row = Adw.EntryRow(title="Имя пользователя (SIP User)", text=acc.username)
+        auth_row = Adw.EntryRow(title="Auth ID (опционально)", text=acc.auth_user)
+        pass_row = Adw.PasswordEntryRow(title="Пароль", text=acc.password)
+        dom_row = Adw.EntryRow(title="SIP-домен / сервер (напр. sip.example.com)", text=acc.domain)
+        port_row = Adw.SpinRow.new_with_range(0, 65535, 1)
+        port_row.set_title("Порт сервера")
+        port_row.set_subtitle("0 — DNS SRV (если SRV нет, то 5060/5061)")
+        port_row.set_value(acc.port or 0)
+
+        tr_model = Gtk.StringList.new([lbl for _c, lbl in TRANSPORT_OPTIONS])
+        tr_row = Adw.ComboRow(title="Транспорт SIP", model=tr_model)
+        tr_idx = next((i for i, (c, _) in enumerate(TRANSPORT_OPTIONS) if c == acc.transport), 0)
+        tr_row.set_selected(tr_idx)
+
+        for r in [disp_row, user_row, auth_row, pass_row, dom_row, tr_row, port_row]:
+            grp1.add(r)
+        body.append(grp1)
+
+        grp2 = Adw.PreferencesGroup(title="Шифрование, NAT и сеть")
+        enc_model = Gtk.StringList.new([lbl for _c, lbl in ENC_OPTIONS])
+        enc_row = Adw.ComboRow(title="Шифрование медиа", model=enc_model)
+        enc_idx = next((i for i, (c, _) in enumerate(ENC_OPTIONS) if c == acc.encryption), 0)
+        enc_row.set_selected(enc_idx)
+
+        mand_row = Adw.SwitchRow(
+            title="Требовать шифрование обязательно",
+            subtitle="Запрещать незашифрованные звонки",
+            active=acc.mandatory_encryption,
+        )
+        proxy_row = Adw.EntryRow(
+            title="Outbound Proxy (опц., sip:proxy.example.com)",
+            text=acc.outbound_proxy,
+        )
+        stun_row = Adw.EntryRow(
+            title="STUN-сервер (напр. stun.l.google.com:19302)",
+            text=acc.stun_server,
+        )
+        ice_row = Adw.SwitchRow(title="Включить ICE (обход NAT)", active=acc.ice_enabled)
+        exp_row = Adw.SpinRow.new_with_range(60, 86400, 60)
+        exp_row.set_title("Время регистрации (сек)")
+        exp_row.set_value(acc.expires or 3600)
+        en_row = Adw.SwitchRow(title="Аккаунт включён", active=acc.enabled)
+        def_row = Adw.SwitchRow(title="Использовать по умолчанию", active=acc.is_default)
+
+        for r in [enc_row, mand_row, proxy_row, stun_row, ice_row, exp_row, en_row, def_row]:
+            grp2.add(r)
+        body.append(grp2)
+
+        scroll.set_child(body)
+        root.append(scroll)
+
+        btn_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        btn_bar.set_halign(Gtk.Align.END)
+        btn_bar.set_margin_top(8)
+        btn_bar.set_margin_bottom(14)
+        btn_bar.set_margin_end(16)
+
+        cancel_btn = Gtk.Button(label="Отмена")
+        cancel_btn.connect("clicked", lambda _b: win.close())
+        btn_bar.append(cancel_btn)
+
+        save_btn = Gtk.Button(label="Сохранить и подключить")
+        save_btn.add_css_class("suggested-action")
+
+        def _save(_b):
+            username = user_row.get_text().strip()
+            domain = dom_row.get_text().strip()
+            if not username or not domain:
+                return
+            acc.display_name = disp_row.get_text().strip()
+            acc.username = username
+            acc.auth_user = auth_row.get_text().strip()
+            acc.password = pass_row.get_text()
+            acc.domain = domain
+            acc.port = int(port_row.get_value())
+            acc.transport = TRANSPORT_OPTIONS[tr_row.get_selected()][0]
+            acc.encryption = ENC_OPTIONS[enc_row.get_selected()][0]
+            acc.mandatory_encryption = mand_row.get_active()
+            acc.outbound_proxy = proxy_row.get_text().strip()
+            acc.stun_server = stun_row.get_text().strip()
+            acc.ice_enabled = ice_row.get_active()
+            acc.expires = int(exp_row.get_value())
+            acc.enabled = en_row.get_active()
+            acc.is_default = def_row.get_active()
+
+            self.controller.save_account(acc)
+            self._refresh_accounts_list()
+            win.close()
+
+        save_btn.connect("clicked", _save)
+        btn_bar.append(save_btn)
+        root.append(btn_bar)
+
+        win.set_content(root)
+        win.present()
+
+    # =========================================================================
+    # Page 2: Audio & Video Devices + Camera Test Preview
+    # =========================================================================
+    def _build_media_page(self) -> None:
+        page = Adw.PreferencesPage(
+            title="Аудио и Видео",
+            icon_name="audio-card-symbolic",
+        )
+
+        audio_devs: List[AudioDevice] = self.controller.engine.get_audio_devices()
+        cap_devs = [d for d in audio_devs if d.can_capture]
+        play_devs = [d for d in audio_devs if d.can_play]
+
+        audio_grp = Adw.PreferencesGroup(title="Аудиоустройства (PipeWire / PulseAudio / ALSA)")
+
+        self._cap_devs = cap_devs
+        self._play_devs = play_devs
+
+        in_labels = [f"{d.name} ({d.driver})" if d.driver else d.name for d in cap_devs] or ["По умолчанию"]
+        self.in_row = Adw.ComboRow(title="Микрофон", model=Gtk.StringList.new(in_labels))
+        saved_in = self.controller.storage.get_setting("audio_input_id", "")
+        for idx, d in enumerate(cap_devs):
+            if d.id == saved_in:
+                self.in_row.set_selected(idx)
+                break
+        self.in_row.connect("notify::selected", self._on_audio_in_changed)
+        audio_grp.add(self.in_row)
+
+        out_labels = [f"{d.name} ({d.driver})" if d.driver else d.name for d in play_devs] or ["По умолчанию"]
+        self.out_row = Adw.ComboRow(title="Динамики / Наушники", model=Gtk.StringList.new(out_labels))
+        saved_out = self.controller.storage.get_setting("audio_output_id", "")
+        for idx, d in enumerate(play_devs):
+            if d.id == saved_out:
+                self.out_row.set_selected(idx)
+                break
+        self.out_row.connect("notify::selected", self._on_audio_out_changed)
+        audio_grp.add(self.out_row)
+
+        self.ring_row = Adw.ComboRow(title="Устройство звонка (рингтон)", model=Gtk.StringList.new(out_labels))
+        saved_ring = self.controller.storage.get_setting("audio_ringer_id", "")
+        for idx, d in enumerate(play_devs):
+            if d.id == saved_ring:
+                self.ring_row.set_selected(idx)
+                break
+        self.ring_row.connect("notify::selected", self._on_ringer_changed)
+        audio_grp.add(self.ring_row)
+
+        page.add(audio_grp)
+
+        # Video group
+        vid_grp = Adw.PreferencesGroup(title="Камера и видео")
+        self._vid_devs = self.controller.engine.get_video_devices()
+        v_labels = self._vid_devs if self._vid_devs else ["Камера не обнаружена"]
+        self.cam_row = Adw.ComboRow(title="Веб-камера (V4L2)", model=Gtk.StringList.new(v_labels))
+        saved_cam = self.controller.storage.get_setting("video_device", "")
+        for idx, name in enumerate(self._vid_devs):
+            if name == saved_cam:
+                self.cam_row.set_selected(idx)
+                break
+        self.cam_row.connect("notify::selected", self._on_camera_changed)
+        vid_grp.add(self.cam_row)
+
+        preview_row = Adw.ActionRow(
+            title="Проверка веб-камеры",
+            subtitle="Запустить предпросмотр видеопотока",
+        )
+        self.preview_btn = Gtk.ToggleButton(label="Включить предпросмотр")
+        self.preview_btn.set_valign(Gtk.Align.CENTER)
+        self.preview_btn.connect("toggled", self._on_toggle_preview)
+        preview_row.add_suffix(self.preview_btn)
+        vid_grp.add(preview_row)
+
+        self.test_picture = Gtk.Picture()
+        self.test_picture.set_size_request(320, 180)
+        self.test_picture.set_content_fit(Gtk.ContentFit.CONTAIN)
+        self.test_picture.set_visible(False)
+        vid_grp.add(self.test_picture)
+
+        page.add(vid_grp)
+        self.add(page)
+
+    def _on_audio_in_changed(self, row: Adw.ComboRow, _pspec) -> None:
+        idx = row.get_selected()
+        if 0 <= idx < len(self._cap_devs):
+            dev_id = self._cap_devs[idx].id
+            self.controller.storage.set_setting("audio_input_id", dev_id)
+            self.controller.engine.set_audio_input(dev_id)
+
+    def _on_audio_out_changed(self, row: Adw.ComboRow, _pspec) -> None:
+        idx = row.get_selected()
+        if 0 <= idx < len(self._play_devs):
+            dev_id = self._play_devs[idx].id
+            self.controller.storage.set_setting("audio_output_id", dev_id)
+            self.controller.engine.set_audio_output(dev_id)
+
+    def _on_ringer_changed(self, row: Adw.ComboRow, _pspec) -> None:
+        idx = row.get_selected()
+        if 0 <= idx < len(self._play_devs):
+            dev_id = self._play_devs[idx].id
+            self.controller.storage.set_setting("audio_ringer_id", dev_id)
+            self.controller.engine.set_ringer_device(dev_id)
+
+    def _on_camera_changed(self, row: Adw.ComboRow, _pspec) -> None:
+        idx = row.get_selected()
+        if 0 <= idx < len(self._vid_devs):
+            name = self._vid_devs[idx]
+            self.controller.storage.set_setting("video_device", name)
+            self.controller.engine.set_video_device(name)
+
+    def _on_toggle_preview(self, btn: Gtk.ToggleButton) -> None:
+        if btn.get_active():
+            self._preview_active = True
+            self.controller.engine.set_video_preview(True)
+            self.test_picture.set_visible(True)
+            btn.set_label("Остановить предпросмотр")
+            if self._preview_timer_id is None:
+                self._preview_timer_id = GLib.timeout_add(40, self._poll_test_frame)
+        else:
+            self._stop_camera_preview()
+
+    def _poll_test_frame(self) -> bool:
+        if not self._preview_active:
+            return False
+        frame = self.controller.engine.poll_video_frame(VIDEO_PREVIEW)
+        if frame is not None:
+            data, w, h, stride = frame
+            tex = Gdk.MemoryTexture.new(
+                w, h, Gdk.MemoryFormat.R8G8B8, GLib.Bytes.new(data), stride
+            )
+            self.test_picture.set_paintable(tex)
+        return True
+
+    def _stop_camera_preview(self) -> None:
+        self._preview_active = False
+        if self._preview_timer_id is not None:
+            GLib.source_remove(self._preview_timer_id)
+            self._preview_timer_id = None
+        self.controller.engine.set_video_preview(False)
+        if hasattr(self, "test_picture"):
+            self.test_picture.set_visible(False)
+        if hasattr(self, "preview_btn") and self.preview_btn.get_active():
+            self.preview_btn.set_active(False)
+            self.preview_btn.set_label("Включить предпросмотр")
+
+    # =========================================================================
+    # Page 3: Audio & Video Codecs
+    # =========================================================================
+    def _build_codecs_page(self) -> None:
+        page = Adw.PreferencesPage(
+            title="Кодеки",
+            icon_name="applications-multimedia-symbolic",
+        )
+
+        audio_grp = Adw.PreferencesGroup(
+            title="Аудиокодеки",
+            description="Включите или отключите аудиокодеки, используемые при согласовании SIP/SDP.",
+        )
+        audio_codecs = self.controller.get_codecs(is_video=False)
+        if not audio_codecs:
+            audio_grp.add(Adw.ActionRow(title="Аудиокодеки не найдены"))
+        else:
+            for codec in audio_codecs:
+                audio_grp.add(self._make_codec_row(codec))
+        page.add(audio_grp)
+
+        video_grp = Adw.PreferencesGroup(
+            title="Видеокодеки",
+            description="Включите или отключите видеокодеки для видеозвонков.",
+        )
+        video_codecs = self.controller.get_codecs(is_video=True)
+        if not video_codecs:
+            video_grp.add(Adw.ActionRow(title="Видеокодеки не найдены"))
+        else:
+            for codec in video_codecs:
+                video_grp.add(self._make_codec_row(codec))
+        page.add(video_grp)
+
+        self.add(page)
+
+    def _make_codec_row(self, codec: CodecInfo) -> Adw.SwitchRow:
+        parts = []
+        if codec.clock_rate > 0:
+            parts.append(f"{codec.clock_rate} Гц")
+        if not codec.is_video and codec.channels > 0:
+            parts.append(f"{codec.channels} кан.")
+        if codec.description:
+            parts.append(codec.description)
+
+        row = Adw.SwitchRow(
+            title=codec.mime.upper(),
+            subtitle="  •  ".join(parts),
+            active=codec.enabled,
+        )
+        row.connect(
+            "notify::active",
+            lambda r, _p, c=codec: self.controller.set_codec_enabled(c, r.get_active()),
+        )
+        return row
+
+    # =========================================================================
+    # Page 4: Security (ZRTP) & General Preferences
+    # =========================================================================
+    def _build_security_general_page(self) -> None:
+        page = Adw.PreferencesPage(
+            title="Безопасность и Общие",
+            icon_name="security-high-symbolic",
+        )
+
+        sec_grp = Adw.PreferencesGroup(
+            title="Шифрование ZRTP и NAT",
+            description="Глобальные настройки шифрования по умолчанию для всех звонков.",
+        )
+
+        enc_model = Gtk.StringList.new([lbl for _c, lbl in ENC_OPTIONS])
+        self.def_enc_row = Adw.ComboRow(title="Шифрование по умолчанию", model=enc_model)
+        cur_enc = int(self.controller.storage.get_setting("default_encryption", str(ENC_ZRTP)))
+        enc_idx = next((i for i, (c, _) in enumerate(ENC_OPTIONS) if c == cur_enc), 0)
+        self.def_enc_row.set_selected(enc_idx)
+        self.def_enc_row.connect("notify::selected", self._save_security)
+        sec_grp.add(self.def_enc_row)
+
+        self.mand_enc_row = Adw.SwitchRow(
+            title="Обязательное шифрование",
+            subtitle="Отклонять звонки, если не удалось согласовать ZRTP/SRTP",
+            active=self.controller.storage.get_setting("mandatory_encryption", "0") == "1",
+        )
+        self.mand_enc_row.connect("notify::active", self._save_security)
+        sec_grp.add(self.mand_enc_row)
+
+        self.stun_row = Adw.EntryRow(
+            title="Глобальный STUN-сервер",
+            text=self.controller.storage.get_setting("global_stun", ""),
+        )
+        self.stun_row.connect("changed", self._save_nat)
+        sec_grp.add(self.stun_row)
+
+        self.ice_row = Adw.SwitchRow(
+            title="Глобальный ICE (RFC 5245)",
+            active=self.controller.storage.get_setting("global_ice", "1") == "1",
+        )
+        self.ice_row.connect("notify::active", self._save_nat)
+        sec_grp.add(self.ice_row)
+
+        page.add(sec_grp)
+
+        gen_grp = Adw.PreferencesGroup(title="Интерфейс, трей и записи")
+
+        self.tray_row = Adw.SwitchRow(
+            title="Сворачивать в системный трей при закрытии окна",
+            subtitle="Приложение продолжит принимать звонки и SIP MESSAGE в фоне",
+            active=self.controller.storage.get_setting("minimize_to_tray", "1") == "1",
+        )
+        self.tray_row.connect(
+            "notify::active",
+            lambda r, _: self.controller.storage.set_setting(
+                "minimize_to_tray", "1" if r.get_active() else "0"
+            ),
+        )
+        gen_grp.add(self.tray_row)
+
+        self.notif_row = Adw.SwitchRow(
+            title="Системные уведомления и звуки",
+            subtitle="Показывать уведомления о входящих звонках и сообщениях",
+            active=self.controller.storage.get_setting("notifications_enabled", "1") == "1",
+        )
+        self.notif_row.connect(
+            "notify::active",
+            lambda r, _: self.controller.storage.set_setting(
+                "notifications_enabled", "1" if r.get_active() else "0"
+            ),
+        )
+        gen_grp.add(self.notif_row)
+
+        rec_dir = self.controller.storage.get_setting(
+            "recordings_dir", str(self.controller.recordings_dir)
+        )
+        self.rec_row = Adw.EntryRow(title="Папка для записей звонков", text=rec_dir)
+        self.rec_row.connect("changed", self._save_rec_dir)
+        gen_grp.add(self.rec_row)
+
+        ring_path = self.controller.storage.get_setting("ringtone_path", "")
+        self.ring_file_row = Adw.EntryRow(
+            title="Файл рингтона (опц., WAV/OGG/MP3)",
+            text=ring_path,
+        )
+        self.ring_file_row.connect("changed", self._save_ringtone)
+        gen_grp.add(self.ring_file_row)
+
+        page.add(gen_grp)
+        self.add(page)
+
+    def _save_security(self, *_args) -> None:
+        enc = ENC_OPTIONS[self.def_enc_row.get_selected()][0]
+        mand = self.mand_enc_row.get_active()
+        self.controller.storage.set_setting("default_encryption", str(enc))
+        self.controller.storage.set_setting("mandatory_encryption", "1" if mand else "0")
+        self.controller.engine.set_media_encryption(enc, mand)
+
+    def _save_nat(self, *_args) -> None:
+        stun = self.stun_row.get_text().strip()
+        ice = self.ice_row.get_active()
+        self.controller.storage.set_setting("global_stun", stun)
+        self.controller.storage.set_setting("global_ice", "1" if ice else "0")
+        self.controller.engine.set_nat_policy(stun, ice)
+
+    def _save_rec_dir(self, row: Adw.EntryRow) -> None:
+        p = row.get_text().strip()
+        if p:
+            self.controller.storage.set_setting("recordings_dir", p)
+            self.controller.engine.set_recordings_dir(p)
+
+    def _save_ringtone(self, row: Adw.EntryRow) -> None:
+        p = row.get_text().strip()
+        self.controller.storage.set_setting("ringtone_path", p)
+        self.controller.engine.set_ringtone(p)
