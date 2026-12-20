@@ -26,7 +26,16 @@ jobs:
 
       - name: Free disk space on runner
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk/27* /opt/ghc || true
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/share/swift \
+            /usr/local/share/boost \
+            /usr/local/lib/android/sdk/ndk \
+            /usr/local/lib/android/sdk/system-images \
+            /opt/ghc \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/powershell \
+            /usr/local/share/chromium || true
           df -h
 
       - name: Install build tools
@@ -85,10 +94,13 @@ jobs:
           cd linphone-sdk
           cmake --preset=android-sdk -B build \
             -DLINPHONESDK_ANDROID_ARCHS="${{ inputs.android_archs || 'arm64,armv7' }}" \
-            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG" \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" \
             -DENABLE_OPUS=ON \
             -DENABLE_DOC=OFF
           cmake --build build --parallel 2
+          df -h
 
       - name: Collect built AAR
         run: |
