@@ -139,27 +139,30 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $env:PATH = "C:\Program Files\NASM;C:\ProgramData\chocolatey\bin;$env:PATH"
+          $env:CMAKE_POLICY_VERSION_MINIMUM = "3.5"
           New-Item -ItemType Directory -Force -Path linphone-sdk/build, sdk-out | Out-Null
           cmake -S linphone-sdk -B linphone-sdk/build -A x64 `
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 `
-            -DCMAKE_INSTALL_PREFIX="$PWD/sdk-out" `
-            -DENABLE_OPUS=ON `
-            -DENABLE_AV1=OFF `
-            -DENABLE_UNIT_TESTS=OFF `
-            -DENABLE_TESTS_COMPONENT=OFF `
-            -DENABLE_DOC=OFF `
-            -DENABLE_CXX_WRAPPER=OFF `
-            -DENABLE_JAVA_WRAPPER=OFF `
-            -DENABLE_CSHARP_WRAPPER=OFF `
-            -DENABLE_LDAP=OFF `
-            -DENABLE_FLEXIAPI=OFF `
-            -DENABLE_ADVANCED_IM=OFF `
-            -DENABLE_LIME_X3DH=OFF `
-            -DENABLE_QRCODE=OFF `
-            -DENABLE_TOOLS=OFF `
-            -DENABLE_DAEMON=OFF `
-            -DENABLE_STRICT=OFF `
-            -DENABLE_WINDOWS_TOOLS_CHECK=OFF
+            "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" `
+            "-DCMAKE_INSTALL_PREFIX=$PWD/sdk-out" `
+            "-DENABLE_OPUS=ON" `
+            "-DOPUS_DRED=ON" `
+            "-DOPUS_DEEP_PLC=ON" `
+            "-DENABLE_AV1=OFF" `
+            "-DENABLE_UNIT_TESTS=OFF" `
+            "-DENABLE_TESTS_COMPONENT=OFF" `
+            "-DENABLE_DOC=OFF" `
+            "-DENABLE_CXX_WRAPPER=OFF" `
+            "-DENABLE_JAVA_WRAPPER=OFF" `
+            "-DENABLE_CSHARP_WRAPPER=OFF" `
+            "-DENABLE_LDAP=OFF" `
+            "-DENABLE_FLEXIAPI=OFF" `
+            "-DENABLE_ADVANCED_IM=OFF" `
+            "-DENABLE_LIME_X3DH=OFF" `
+            "-DENABLE_QRCODE=OFF" `
+            "-DENABLE_TOOLS=OFF" `
+            "-DENABLE_DAEMON=OFF" `
+            "-DENABLE_STRICT=OFF" `
+            "-DENABLE_WINDOWS_TOOLS_CHECK=OFF"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build linphone-sdk/build --config Release --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
