@@ -12,22 +12,34 @@ android {
         applicationId = "org.zphone.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 123
-        versionName = "1.2.3"
+        versionCode = 124
+        versionName = "1.2.4"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
 
+    signingConfigs {
+        create("zphone") {
+            storeFile = file("zphone-signing.jks")
+            storePassword = System.getenv("ZPHONE_KEYSTORE_PASS") ?: "zphone123"
+            keyAlias = System.getenv("ZPHONE_KEY_ALIAS") ?: "zphone"
+            keyPassword = System.getenv("ZPHONE_KEY_PASS") ?: "zphone123"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("zphone")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("zphone")
         }
     }
 

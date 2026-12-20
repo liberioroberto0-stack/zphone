@@ -8,6 +8,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -21,7 +24,7 @@ class ZPhoneService : Service() {
 
     companion object {
         const val CHANNEL_SERVICE = "zphone_service"
-        const val CHANNEL_INCOMING = "zphone_incoming"
+        const val CHANNEL_INCOMING = "zphone_incoming_v2"
         const val CHANNEL_MESSAGES = "zphone_messages"
         const val NOTIF_SERVICE_ID = 1001
         const val NOTIF_CALL_ID = 1002
@@ -42,6 +45,7 @@ class ZPhoneService : Service() {
     }
 
     private lateinit var nm: NotificationManager
+    private var activeRingtone: Ringtone? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -67,9 +71,15 @@ class ZPhoneService : Service() {
             nm.notify(NOTIF_SERVICE_ID, buildPersistentNotification(text))
         }
         mgr.onIncomingCallAlert = { call ->
+            startLoudspeakerRingtone()
             showIncomingCallNotification(call)
         }
+        mgr.onStopRingingAlert = {
+            stopLoudspeakerRingtone()
+            nm.cancel(NOTIF_CALL_ID)
+        }
         mgr.onCallEndedAlert = {
+            stopLoudspeakerRingtone()
             nm.cancel(NOTIF_CALL_ID)
         }
         mgr.onMessageAlert = { msg ->
@@ -77,20 +87,56 @@ class ZPhoneService : Service() {
         }
     }
 
+    override fun onDestroy() {
+        stopLoudspeakerRingtone()
+        super.onDestroy()
+    }
+
+    private fun startLoudspeakerRingtone() {
+        stopLoudspeakerRingtone()
+        try {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                ?: return
+            val r = RingtoneManager.getRingtone(applicationContext, uri) ?: return
+            r.audioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                r.isLooping = true
+            }
+            r.play()
+            activeRingtone = r
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun stopLoudspeakerRingtone() {
+        try {
+            activeRingtone?.stop()
+        } catch (_: Exception) {
+        }
+        activeRingtone = null
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val mgr = (application as ZPhoneApp).sipManager
         when (intent?.action) {
             ACTION_ACCEPT_AUDIO -> {
+                stopLoudspeakerRingtone()
                 nm.cancel(NOTIF_CALL_ID)
                 mgr.acceptIncoming(withVideo = false)
                 openApp()
             }
             ACTION_ACCEPT_VIDEO -> {
+                stopLoudspeakerRingtone()
                 nm.cancel(NOTIF_CALL_ID)
                 mgr.acceptIncoming(withVideo = true)
                 openApp()
             }
             ACTION_DECLINE -> {
+                stopLoudspeakerRingtone()
                 nm.cancel(NOTIF_CALL_ID)
                 mgr.declineIncoming()
             }
@@ -112,8 +158,10 @@ class ZPhoneService : Service() {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_SERVICE, "Фоновая служба ZPhone", NotificationManager.IMPORTANCE_LOW)
         )
+        // Silent high-priority channel so notification sound doesn't clash with our loudspeaker Ringtone
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_INCOMING, "Входящие звонки", NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(null, null)
                 enableVibration(true)
             }
         )
@@ -166,6 +214,7 @@ class ZPhoneService : Service() {
             .setContentText("${call.remoteName} (${call.remoteUri})")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setSilent(true)
             .setFullScreenIntent(openPi, true)
             .setContentIntent(openPi)
             .setOngoing(true)

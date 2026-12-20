@@ -69,6 +69,7 @@ class SipCoreManager(private val appContext: Context) {
     val lastCallStatus: StateFlow<String> = _lastCallStatus.asStateFlow()
 
     var onIncomingCallAlert: ((ActiveCallUi) -> Unit)? = null
+    var onStopRingingAlert: (() -> Unit)? = null
     var onCallEndedAlert: (() -> Unit)? = null
     var onMessageAlert: ((ChatMsg) -> Unit)? = null
     var onStatusChanged: ((String) -> Unit)? = null
@@ -114,6 +115,7 @@ class SipCoreManager(private val appContext: Context) {
                 onIncomingCallAlert?.invoke(ui)
             } else if (_incomingCall.value?.callId == cid && state != Call.State.IncomingEarlyMedia) {
                 _incomingCall.value = null
+                onStopRingingAlert?.invoke()
             }
 
             if (state == Call.State.End || state == Call.State.Error || state == Call.State.Released) {
@@ -207,6 +209,9 @@ class SipCoreManager(private val appContext: Context) {
         c.isDnsSrvEnabled = true
         c.isEchoCancellationEnabled = true
         c.isAutoIterateEnabled = true
+        // Disable liblinphone's internal earpiece ringtone so ZPhoneService plays the system loudspeaker ringtone
+        c.isNativeRingingEnabled = true
+        c.ring = null
 
         // ZRTP secrets cache & default ZRTP encryption
         c.zrtpSecretsFile = File(appContext.filesDir, "zrtp_secrets.db").absolutePath
@@ -421,7 +426,9 @@ class SipCoreManager(private val appContext: Context) {
     }
 
     fun acceptIncoming(withVideo: Boolean) {
+        onStopRingingAlert?.invoke()
         val c = core ?: return
+        c.stopRinging()
         val call = c.calls.firstOrNull {
             it.state == Call.State.IncomingReceived || it.state == Call.State.PushIncomingReceived
         } ?: return
@@ -432,7 +439,9 @@ class SipCoreManager(private val appContext: Context) {
     }
 
     fun declineIncoming() {
+        onStopRingingAlert?.invoke()
         val c = core ?: return
+        c.stopRinging()
         val call = c.calls.firstOrNull {
             it.state == Call.State.IncomingReceived || it.state == Call.State.PushIncomingReceived
         } ?: return
