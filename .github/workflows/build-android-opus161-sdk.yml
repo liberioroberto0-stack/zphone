@@ -55,15 +55,15 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Install Android NDK r25c (25.2.9519653)
+      - name: Install Android NDK r25b (25.1.8937393)
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           yes | "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "ndk;25.2.9519653" "platforms;android-34" "build-tools;34.0.0"
+          "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "ndk;25.1.8937393" "platforms;android-34" "build-tools;34.0.0"
           echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/25.2.9519653" >> "$GITHUB_ENV"
-          echo "${SDK_ROOT}/ndk/25.2.9519653" >> "$GITHUB_PATH"
+          echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/25.1.8937393" >> "$GITHUB_ENV"
+          echo "${SDK_ROOT}/ndk/25.1.8937393" >> "$GITHUB_PATH"
 
       - name: Clone linphone-sdk and download libopus 1.6.1
         run: |
@@ -85,10 +85,10 @@ jobs:
           cd linphone-sdk
           cmake --preset=android-sdk -B build \
             -DLINPHONESDK_ANDROID_ARCHS="${{ inputs.android_archs || 'arm64,armv7' }}" \
-            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DENABLE_OPUS=ON \
             -DENABLE_DOC=OFF
-          cmake --build build --parallel "$(nproc)"
+          cmake --build build --parallel 2
 
       - name: Collect built AAR
         run: |
