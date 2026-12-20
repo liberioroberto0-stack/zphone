@@ -789,9 +789,9 @@ class SettingsDialog(Adw.PreferencesWindow):
 
         page.add(about_grp)
 
-        # Activation / License group
+        # Activation / License group (only in builds with libopus 1.6.1 + DRED)
         from .. import license as lic
-        if lic.has_call_time_limit():
+        if lic.has_call_time_limit() and self.controller.has_opus_dred():
             lic_grp = Adw.PreferencesGroup(title="Активация ZPhone")
             unlocked = self.controller.is_license_unlocked()
             dev_id = self.controller.get_device_id_formatted()

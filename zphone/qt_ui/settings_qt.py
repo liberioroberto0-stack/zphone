@@ -717,9 +717,9 @@ class SettingsDialogQt(QDialog):
         info_form.addRow("Репозиторий:", repo_row)
         lay.addLayout(info_form)
 
-        # Activation / License section
+        # Activation / License section (only in builds with libopus 1.6.1 + DRED)
         from .. import license as lic
-        if lic.has_call_time_limit():
+        if lic.has_call_time_limit() and self.controller.has_opus_dred():
             from PySide6.QtWidgets import QApplication
 
             lay.addSpacing(12)

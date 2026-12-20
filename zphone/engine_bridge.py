@@ -1367,6 +1367,8 @@ class PhoneController:
         return lic.get_formatted_device_id()
 
     def is_license_unlocked(self) -> bool:
+        if not self.has_opus_dred():
+            return True
         from . import license as lic
         return lic.is_unlocked(self.storage)
 
@@ -1379,6 +1381,8 @@ class PhoneController:
         return ok
 
     def _start_opus_limit_timer_if_needed(self, call_id: int) -> None:
+        if not self.has_opus_dred():
+            return
         from . import license as lic
         if not lic.has_call_time_limit() or lic.is_unlocked(self.storage):
             return
