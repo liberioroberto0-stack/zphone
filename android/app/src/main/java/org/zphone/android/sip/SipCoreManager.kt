@@ -418,11 +418,20 @@ class SipCoreManager(private val appContext: Context) {
                 params.account = lpAcc
             }
             params.mediaEncryption = intToMediaEncryption(defAcc.encryption)
+            return c.inviteAddressWithParams(addr, params) != null
         } else {
             val enc = db.getSetting("default_encryption", "2").toIntOrNull() ?: 2
             params.mediaEncryption = intToMediaEncryption(enc)
+            // Temporarily clear defaultAccount so liblinphone sends INVITE directly to the IP
+            // instead of routing through the registered SIP server's outbound proxy.
+            val savedDefault = c.defaultAccount
+            return try {
+                c.defaultAccount = null
+                c.inviteAddressWithParams(addr, params) != null
+            } finally {
+                c.defaultAccount = savedDefault
+            }
         }
-        return c.inviteAddressWithParams(addr, params) != null
     }
 
     fun acceptIncoming(withVideo: Boolean) {
@@ -531,27 +540,41 @@ class SipCoreManager(private val appContext: Context) {
         c.nativePreviewWindowId = previewView
     }
 
-    // SIP MESSAGE (works with SIP server AND direct IP!)
+    // SIP MESSAGE (works with SIP server AND direct IP even while SIP account is active!)
     fun sendSipMessage(rawPeer: String, text: String): Boolean {
         val body = text.trim()
         if (body.isEmpty()) return false
         val c = core ?: return false
-        val defDomain = db.listAccounts().firstOrNull { it.isDefault && it.enabled }?.domain ?: ""
+        val isDirectIp = isDirectIpInput(rawPeer)
+        val enabledAccounts = db.listAccounts().filter { it.enabled }
+        val defAcc = enabledAccounts.firstOrNull { it.isDefault } ?: enabledAccounts.firstOrNull()
+        val defDomain = if (isDirectIp) "" else (defAcc?.domain ?: "")
         val norm = normalizeSipUri(rawPeer, defDomain)
-        val peerAddr = c.interpretUrl(norm) ?: Factory.instance().createAddress(norm) ?: return false
+        val peerAddr = Factory.instance().createAddress(norm) ?: c.interpretUrl(norm) ?: return false
 
         val crParams = c.createDefaultChatRoomParams()
         crParams.backend = ChatRoom.Backend.Basic
         crParams.isGroupEnabled = false
         crParams.isEncryptionEnabled = false
 
-        val localAddr = c.defaultAccount?.params?.identityAddress
-        val room = c.searchChatRoom(crParams, localAddr, peerAddr, emptyArray())
-            ?: c.createChatRoom(crParams, localAddr, arrayOf(peerAddr))
-            ?: return false
-
-        val msg = room.createMessageFromUtf8(body)
-        msg.send()
+        val savedDefault = c.defaultAccount
+        val sent = try {
+            val localAddr = if (isDirectIp) {
+                c.defaultAccount = null
+                null
+            } else {
+                c.defaultAccount?.params?.identityAddress
+            }
+            val room = c.searchChatRoom(crParams, localAddr, peerAddr, emptyArray())
+                ?: c.createChatRoom(crParams, localAddr, arrayOf(peerAddr))
+                ?: return false
+            val msg = room.createMessageFromUtf8(body)
+            msg.send()
+            true
+        } finally {
+            if (isDirectIp) c.defaultAccount = savedDefault
+        }
+        if (!sent) return false
         db.addMessage(
             ChatMsg(
                 peerUri = norm,
