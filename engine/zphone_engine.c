@@ -1492,7 +1492,7 @@ char *zphone_engine_get_codecs_json(ZPhoneEngine *engine, int is_video) {
             int rate = linphone_payload_type_get_clock_rate(pt);
             int ch = linphone_payload_type_get_channels(pt);
             int enabled = linphone_payload_type_enabled(pt) ? 1 : 0;
-            char *desc = linphone_payload_type_get_description(pt);
+            const char *desc = linphone_payload_type_get_description(pt);
 
             if (!first) sb_append(&sb, ",");
             first = 0;
@@ -1504,8 +1504,6 @@ char *zphone_engine_get_codecs_json(ZPhoneEngine *engine, int is_video) {
             sb_append(&sb, num_buf);
             sb_append_json_str(&sb, desc ? desc : "");
             sb_append(&sb, "}");
-
-            if (desc) bctbx_free(desc);
         }
         bctbx_list_free_with_data(pts, (bctbx_list_free_func)linphone_payload_type_unref);
     }
