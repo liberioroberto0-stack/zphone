@@ -383,6 +383,23 @@ class NativeEngine:
         L.zphone_engine_set_codec_enabled.restype = ctypes.c_int
         L.zphone_engine_set_audio_ptime.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
         L.zphone_engine_set_opus_params.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+        if hasattr(L, "zphone_engine_set_opus_params_ex"):
+            L.zphone_engine_set_opus_params_ex.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+            ]
+        if hasattr(L, "zphone_engine_has_opus_dred"):
+            L.zphone_engine_has_opus_dred.argtypes = []
+            L.zphone_engine_has_opus_dred.restype = ctypes.c_int
+        if hasattr(L, "zphone_engine_is_call_using_opus"):
+            L.zphone_engine_is_call_using_opus.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            L.zphone_engine_is_call_using_opus.restype = ctypes.c_int
 
         L.zphone_engine_free_string.argtypes = [ctypes.c_void_p]
 
@@ -633,10 +650,41 @@ class NativeEngine:
     def set_audio_ptime(self, upload_ptime: int, download_ptime: int) -> None:
         self.lib.zphone_engine_set_audio_ptime(self._handle, int(upload_ptime), int(download_ptime))
 
-    def set_opus_params(self, max_rate_hz: int, use_fec: bool, use_dtx: bool) -> None:
-        self.lib.zphone_engine_set_opus_params(
-            self._handle, int(max_rate_hz), 1 if use_fec else 0, 1 if use_dtx else 0
-        )
+    def set_opus_params(
+        self,
+        max_rate_hz: int,
+        use_fec: bool,
+        use_dtx: bool,
+        use_dred: bool = False,
+        dred_duration_ms: int = 100,
+        bitrate_kbps: int = 0,
+        packet_loss_perc: int = 10,
+    ) -> None:
+        if hasattr(self.lib, "zphone_engine_set_opus_params_ex"):
+            self.lib.zphone_engine_set_opus_params_ex(
+                self._handle,
+                int(max_rate_hz),
+                1 if use_fec else 0,
+                1 if use_dtx else 0,
+                1 if use_dred else 0,
+                int(dred_duration_ms),
+                int(bitrate_kbps),
+                int(packet_loss_perc),
+            )
+        else:
+            self.lib.zphone_engine_set_opus_params(
+                self._handle, int(max_rate_hz), 1 if use_fec else 0, 1 if use_dtx else 0
+            )
+
+    def has_opus_dred(self) -> bool:
+        if hasattr(self.lib, "zphone_engine_has_opus_dred"):
+            return bool(self.lib.zphone_engine_has_opus_dred())
+        return False
+
+    def is_call_using_opus(self, call_id: int) -> bool:
+        if hasattr(self.lib, "zphone_engine_is_call_using_opus"):
+            return bool(self.lib.zphone_engine_is_call_using_opus(self._handle, int(call_id)))
+        return False
 
     def poll_video_frame(self, stream_kind: int) -> Optional[Tuple[bytes, int, int, int]]:
         buf = self._frame_bufs[stream_kind]
@@ -975,8 +1023,14 @@ class DemoEngine:
     def set_audio_ptime(self, upload_ptime: int, download_ptime: int) -> None:
         pass
 
-    def set_opus_params(self, max_rate_hz: int, use_fec: bool, use_dtx: bool) -> None:
+    def set_opus_params(self, max_rate_hz: int, use_fec: bool, use_dtx: bool, **_kwargs) -> None:
         pass
+
+    def has_opus_dred(self) -> bool:
+        return True
+
+    def is_call_using_opus(self, call_id: int) -> bool:
+        return any(c.mime.lower() == "opus" and c.enabled for c in self._demo_codecs)
 
     def poll_video_frame(self, stream_kind: int) -> Optional[Tuple[bytes, int, int, int]]:
         has_video_call = any(
@@ -1020,6 +1074,9 @@ class PhoneController:
 
     def __init__(self, storage: Storage, force_demo: bool = False) -> None:
         self.storage = storage
+        self.remaining_call_limit_sec: Optional[int] = None
+        self._limited_call_id: Optional[int] = None
+        self._limit_timer_id: Optional[int] = None
         self.data_dir = storage.db_path.parent
         self.recordings_dir = Path(
             self.storage.get_setting("recordings_dir", str(self.data_dir / "recordings"))
@@ -1222,16 +1279,147 @@ class PhoneController:
         dtx = self.storage.get_setting("opus_dtx", "0") == "1"
         return (bw, fec, dtx)
 
-    def set_opus_params(self, max_rate_hz: int, use_fec: bool, use_dtx: bool) -> None:
+    def has_opus_dred(self) -> bool:
+        fn = getattr(self.engine, "has_opus_dred", None)
+        return bool(fn()) if fn else False
+
+    def get_opus_settings(self) -> dict:
+        bw = int(self.storage.get_setting("opus_bandwidth", "0") or "0")
+        fec = self.storage.get_setting("opus_fec", "1") == "1"
+        dtx = self.storage.get_setting("opus_dtx", "0") == "1"
+        dred = self.has_opus_dred() and self.storage.get_setting("opus_dred", "1") == "1"
+        dred_ms = max(10, min(1040, int(self.storage.get_setting("opus_dred_duration_ms", "100") or "100")))
+        bitrate = max(0, min(510, int(self.storage.get_setting("opus_bitrate_kbps", "0") or "0")))
+        loss = max(0, min(100, int(self.storage.get_setting("opus_packet_loss_perc", "10") or "10")))
+        cplx = max(-1, min(10, int(self.storage.get_setting("opus_complexity", "-1") or "-1")))
+        return {
+            "bandwidth": bw,
+            "fec": fec,
+            "dtx": dtx,
+            "dred": dred,
+            "dred_duration_ms": dred_ms,
+            "bitrate_kbps": bitrate,
+            "packet_loss_perc": loss,
+            "complexity": cplx,
+        }
+
+    def set_opus_params(
+        self,
+        max_rate_hz: int,
+        use_fec: bool,
+        use_dtx: bool,
+        use_dred: Optional[bool] = None,
+        dred_duration_ms: Optional[int] = None,
+        bitrate_kbps: Optional[int] = None,
+        packet_loss_perc: Optional[int] = None,
+        complexity: Optional[int] = None,
+    ) -> None:
+        cur = self.get_opus_settings()
         bw = max(0, int(max_rate_hz))
+        dred = cur["dred"] if use_dred is None else bool(use_dred)
+        dred_ms = cur["dred_duration_ms"] if dred_duration_ms is None else max(10, min(1040, int(dred_duration_ms)))
+        br = cur["bitrate_kbps"] if bitrate_kbps is None else max(0, min(510, int(bitrate_kbps)))
+        loss = cur["packet_loss_perc"] if packet_loss_perc is None else max(0, min(100, int(packet_loss_perc)))
+        cplx = cur["complexity"] if complexity is None else max(-1, min(10, int(complexity)))
+
         self.storage.set_setting("opus_bandwidth", str(bw))
         self.storage.set_setting("opus_fec", "1" if use_fec else "0")
         self.storage.set_setting("opus_dtx", "1" if use_dtx else "0")
-        self.engine.set_opus_params(bw, use_fec, use_dtx)
+        self.storage.set_setting("opus_bitrate_kbps", str(br))
+        self.storage.set_setting("opus_packet_loss_perc", str(loss))
+        self.storage.set_setting("opus_complexity", str(cplx))
+        if self.has_opus_dred():
+            self.storage.set_setting("opus_dred", "1" if dred else "0")
+            self.storage.set_setting("opus_dred_duration_ms", str(dred_ms))
+
+        if 0 <= cplx <= 10:
+            os.environ["MS2_OPUS_COMPLEXITY"] = str(cplx)
+        else:
+            os.environ.pop("MS2_OPUS_COMPLEXITY", None)
+
+        self.engine.set_opus_params(
+            bw, use_fec, use_dtx,
+            use_dred=dred,
+            dred_duration_ms=dred_ms,
+            bitrate_kbps=br,
+            packet_loss_perc=loss,
+        )
 
     def apply_saved_opus_params(self) -> None:
-        bw, fec, dtx = self.get_opus_params()
-        self.engine.set_opus_params(bw, fec, dtx)
+        s = self.get_opus_settings()
+        if 0 <= s["complexity"] <= 10:
+            os.environ["MS2_OPUS_COMPLEXITY"] = str(s["complexity"])
+        else:
+            os.environ.pop("MS2_OPUS_COMPLEXITY", None)
+        self.engine.set_opus_params(
+            s["bandwidth"],
+            s["fec"],
+            s["dtx"],
+            use_dred=s["dred"],
+            dred_duration_ms=s["dred_duration_ms"],
+            bitrate_kbps=s["bitrate_kbps"],
+            packet_loss_perc=s["packet_loss_perc"],
+        )
+
+    # License / 45s Opus Call Limit
+    def get_device_id_formatted(self) -> str:
+        from . import license as lic
+        return lic.get_formatted_device_id()
+
+    def is_license_unlocked(self) -> bool:
+        from . import license as lic
+        return lic.is_unlocked(self.storage)
+
+    def activate_license(self, key: str) -> bool:
+        from . import license as lic
+        ok = lic.activate(self.storage, key)
+        if ok:
+            self._stop_opus_limit_timer()
+            self.emit("calls_changed")
+        return ok
+
+    def _start_opus_limit_timer_if_needed(self, call_id: int) -> None:
+        from . import license as lic
+        if not lic.has_call_time_limit() or lic.is_unlocked(self.storage):
+            return
+        check_fn = getattr(self.engine, "is_call_using_opus", None)
+        if not check_fn or not check_fn(call_id):
+            return
+        if getattr(self, "_limited_call_id", None) == call_id and getattr(self, "_limit_timer_id", None) is not None:
+            return
+
+        self._stop_opus_limit_timer()
+        limit_sec = lic.get_call_limit_seconds()
+        self._limited_call_id = call_id
+        self._limit_deadline = time.time() + limit_sec
+        self.remaining_call_limit_sec: Optional[int] = limit_sec
+
+        def _tick() -> bool:
+            if lic.is_unlocked(self.storage) or self._limited_call_id != call_id or call_id not in self.active_calls:
+                self._stop_opus_limit_timer()
+                return False
+            rem = int(self._limit_deadline - time.time() + 0.999)
+            if rem <= 0:
+                self._stop_opus_limit_timer()
+                c = self.active_calls.get(call_id)
+                if c:
+                    c.last_message = f"Ограничение Opus 1.6.1 ({limit_sec} сек) — активируйте ZPhone"
+                self.hangup_call(call_id)
+                return False
+            self.remaining_call_limit_sec = rem
+            self.emit("calls_changed")
+            return True
+
+        self._limit_timer_id = _schedule_repeat(500, _tick)
+        self.emit("calls_changed")
+
+    def _stop_opus_limit_timer(self) -> None:
+        tid = getattr(self, "_limit_timer_id", None)
+        if tid is not None:
+            _cancel_timer(tid)
+            self._limit_timer_id = None
+        self._limited_call_id = None
+        self.remaining_call_limit_sec = None
 
     # Call actions
     def make_call(self, target: str, with_video: bool = False, account_id: Optional[int] = None) -> int:
@@ -1405,6 +1593,11 @@ class PhoneController:
 
             if state in ("connected", "streams_running") and call.connected_at is None:
                 call.connected_at = int(time.time())
+
+            if state in ("connected", "streams_running"):
+                self._start_opus_limit_timer_if_needed(call_id)
+            elif state in ("end", "error", "released") and self._limited_call_id == call_id:
+                self._stop_opus_limit_timer()
 
             if state == "incoming":
                 self.emit("incoming_call", call)

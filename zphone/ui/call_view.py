@@ -103,6 +103,10 @@ class CallView(Gtk.Box):
         self.call_status_label.add_css_class("call-stage-subtitle")
         self.audio_center.append(self.call_status_label)
 
+        self.limit_label = Gtk.Label(label="")
+        self.limit_label.set_visible(False)
+        self.audio_center.append(self.limit_label)
+
         stage_base = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         stage_base.set_hexpand(True)
         stage_base.set_vexpand(True)
@@ -365,6 +369,14 @@ class CallView(Gtk.Box):
         if call.is_recording:
             st_ru += "  •  ● ЗАПИСЬ"
         self.call_status_label.set_label(st_ru)
+        rem = getattr(self.controller, "remaining_call_limit_sec", None)
+        if rem is not None:
+            self.limit_label.set_markup(
+                f'<span foreground="#FFD166"><b>Лимит Opus 1.6.1: осталось {rem} сек</b></span>'
+            )
+            self.limit_label.set_visible(True)
+        else:
+            self.limit_label.set_visible(False)
 
         if not (call.has_video or call.remote_video):
             self.remote_picture.set_visible(False)

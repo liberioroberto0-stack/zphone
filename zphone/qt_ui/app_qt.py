@@ -455,6 +455,12 @@ class ZPhoneQtWindow(QMainWindow):
         self.call_qos_lbl.setStyleSheet("color: #9aa4b2; font-family: Consolas, monospace;")
         ac.addWidget(self.call_qos_lbl)
 
+        self.call_limit_lbl = QLabel("")
+        self.call_limit_lbl.setAlignment(Qt.AlignCenter)
+        self.call_limit_lbl.setStyleSheet("color: #ffd166; font-weight: 700; font-size: 13px;")
+        self.call_limit_lbl.setVisible(False)
+        ac.addWidget(self.call_limit_lbl)
+
         # Video stage (Remote + Local PiP)
         vid_row = QHBoxLayout()
         self.remote_vid_lbl = QLabel("Аудиозвонок")
@@ -563,6 +569,12 @@ class ZPhoneQtWindow(QMainWindow):
         if call.is_recording:
             st += " • ● ЗАПИСЬ"
         self.call_peer_lbl.setText(f"{call.remote_name}\n{st}")
+        rem = getattr(self.controller, "remaining_call_limit_sec", None)
+        if rem is not None:
+            self.call_limit_lbl.setText(f"Лимит Opus 1.6.1: осталось {rem} сек")
+            self.call_limit_lbl.setVisible(True)
+        else:
+            self.call_limit_lbl.setVisible(False)
 
         if call.encryption_mode == "ZRTP":
             algo = " / ".join(x for x in (call.cipher_algo, call.key_agreement) if x)

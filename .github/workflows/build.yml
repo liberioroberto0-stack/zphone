@@ -48,6 +48,22 @@ jobs:
       - name: Run unit tests
         run: python3 -m unittest discover -s tests -v
 
+      - name: Download custom Linux SDK (libopus 1.6.1 + DRED) if available
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p build/linux-sdk-opus161
+          if gh release download desktop-sdk-opus161 \
+              --pattern "linphone-sdk-linux-x64-opus161.tar.gz" \
+              --dir build/linux-sdk-opus161 \
+              --clobber 2>/dev/null; then
+            tar -xzf build/linux-sdk-opus161/linphone-sdk-linux-x64-opus161.tar.gz -C build/linux-sdk-opus161
+            echo "ZPHONE_CUSTOM_SDK_DIR=$PWD/build/linux-sdk-opus161" >> "$GITHUB_ENV"
+            echo "Using custom Linux SDK with libopus 1.6.1 + DRED"
+          else
+            echo "Custom Linux SDK not built yet; using system liblinphone-dev"
+          fi
+
       - name: Build Debian package
         run: |
           chmod +x scripts/build_deb.sh
@@ -78,6 +94,23 @@ jobs:
         with:
           path: build/win-sdk/linphone-sdk.zip
           key: win-linphone-sdk-5.3.110-v1
+
+      - name: Download custom Windows SDK (libopus 1.6.1 + DRED) if available
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force -Path build/win-sdk | Out-Null
+          gh release download desktop-sdk-opus161 `
+            --pattern "linphone-sdk-windows-x64-opus161.zip" `
+            --dir build/win-sdk `
+            --clobber 2>$null
+          if ($LASTEXITCODE -eq 0 -and (Test-Path build/win-sdk/linphone-sdk-windows-x64-opus161.zip)) {
+            Move-Item -Force build/win-sdk/linphone-sdk-windows-x64-opus161.zip build/win-sdk/linphone-sdk.zip
+            Write-Host "Using custom Windows SDK with libopus 1.6.1 + DRED"
+          } else {
+            Write-Host "Custom Windows SDK not built yet; using default SDK 5.3.110"
+          }
 
       - name: Build Windows engine DLL, Portable ZIP, and Setup.exe
         shell: pwsh

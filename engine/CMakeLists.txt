@@ -5,9 +5,13 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
 set(LINPHONE_SDK_DIR "" CACHE PATH "Path to extracted liblinphone-sdk (containing include/ and lib/)")
+option(ZPHONE_OPUS_DRED "Built against custom liblinphone-sdk with libopus 1.6.1 + DRED" OFF)
 
 add_library(zphone_engine SHARED zphone_engine.c zphone_engine.h)
 target_compile_definitions(zphone_engine PRIVATE ZPHONE_ENGINE_EXPORTS)
+if(ZPHONE_OPUS_DRED)
+    target_compile_definitions(zphone_engine PRIVATE ZPHONE_OPUS_DRED=1)
+endif()
 
 if(WIN32)
     target_compile_definitions(zphone_engine PRIVATE _CRT_SECURE_NO_WARNINGS)

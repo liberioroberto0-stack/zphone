@@ -1546,22 +1546,49 @@ void zphone_engine_set_audio_ptime(ZPhoneEngine *engine, int upload_ptime, int d
     linphone_core_set_download_ptime(engine->core, download_ptime);
 }
 
-void zphone_engine_set_opus_params(ZPhoneEngine *engine, int max_rate_hz, int use_fec, int use_dtx) {
+void zphone_engine_set_opus_params_ex(
+    ZPhoneEngine *engine,
+    int max_rate_hz,
+    int use_fec,
+    int use_dtx,
+    int use_dred,
+    int dred_duration_ms,
+    int bitrate_kbps,
+    int packet_loss_perc
+) {
     if (!engine || !engine->core) return;
-    char fmtp[192];
-    if (max_rate_hz > 0) {
-        snprintf(
-            fmtp, sizeof(fmtp),
-            "useinbandfec=%d;usedtx=%d;maxplaybackrate=%d;sprop-maxcapturerate=%d",
-            use_fec ? 1 : 0, use_dtx ? 1 : 0, max_rate_hz, max_rate_hz
-        );
-    } else {
-        snprintf(
-            fmtp, sizeof(fmtp),
-            "useinbandfec=%d;usedtx=%d",
-            use_fec ? 1 : 0, use_dtx ? 1 : 0
+    if (packet_loss_perc < 0) packet_loss_perc = 0;
+    if (packet_loss_perc > 100) packet_loss_perc = 100;
+    if (bitrate_kbps < 0) bitrate_kbps = 0;
+    if (bitrate_kbps > 510) bitrate_kbps = 510;
+    int dur10 = dred_duration_ms / 10;
+    if (dur10 < 1) dur10 = 10;
+    if (dur10 > 104) dur10 = 104;
+
+    char fmtp[384];
+    int n = snprintf(
+        fmtp, sizeof(fmtp),
+        "useinbandfec=%d;usedtx=%d;packetlosspercentage=%d",
+        use_fec ? 1 : 0, use_dtx ? 1 : 0, packet_loss_perc
+    );
+    if (bitrate_kbps > 0 && n > 0 && (size_t)n < sizeof(fmtp)) {
+        n += snprintf(fmtp + n, sizeof(fmtp) - (size_t)n, ";maxaveragebitrate=%d", bitrate_kbps * 1000);
+    }
+    if (max_rate_hz > 0 && n > 0 && (size_t)n < sizeof(fmtp)) {
+        n += snprintf(
+            fmtp + n, sizeof(fmtp) - (size_t)n,
+            ";maxplaybackrate=%d;sprop-maxcapturerate=%d",
+            max_rate_hz, max_rate_hz
         );
     }
+    if (zphone_engine_has_opus_dred() && n > 0 && (size_t)n < sizeof(fmtp)) {
+        if (use_dred) {
+            snprintf(fmtp + n, sizeof(fmtp) - (size_t)n, ";usedred=1;dred_duration=%d", dur10);
+        } else {
+            snprintf(fmtp + n, sizeof(fmtp) - (size_t)n, ";usedred=0");
+        }
+    }
+
     bctbx_list_t *pts = linphone_core_get_audio_payload_types(engine->core);
     for (const bctbx_list_t *it = pts; it != NULL; it = it->next) {
         LinphonePayloadType *pt = (LinphonePayloadType *)it->data;
@@ -1573,6 +1600,36 @@ void zphone_engine_set_opus_params(ZPhoneEngine *engine, int max_rate_hz, int us
         }
     }
     bctbx_list_free_with_data(pts, (bctbx_list_free_func)linphone_payload_type_unref);
+}
+
+void zphone_engine_set_opus_params(ZPhoneEngine *engine, int max_rate_hz, int use_fec, int use_dtx) {
+    zphone_engine_set_opus_params_ex(engine, max_rate_hz, use_fec, use_dtx, 0, 100, 0, 10);
+}
+
+int zphone_engine_has_opus_dred(void) {
+#ifdef ZPHONE_OPUS_DRED
+    return 1;
+#elif defined(_WIN32)
+    HMODULE h = GetModuleHandleA("mediastreamer.dll");
+    if (!h) h = GetModuleHandleA("mediastreamer2.dll");
+    if (!h) h = GetModuleHandleA("opus.dll");
+    if (h && GetProcAddress(h, "opus_dred_parse") != NULL) return 1;
+    return 0;
+#else
+    return 0;
+#endif
+}
+
+int zphone_engine_is_call_using_opus(ZPhoneEngine *engine, int call_id) {
+    if (!engine || !engine->core) return 0;
+    CallSlot *slot = find_call_slot_by_id(engine, call_id);
+    if (!slot || !slot->call) return 0;
+    const LinphoneCallParams *cp = linphone_call_get_current_params(slot->call);
+    if (!cp) return 0;
+    const LinphonePayloadType *pt = linphone_call_params_get_used_audio_payload_type(cp);
+    if (!pt) return 0;
+    const char *m = linphone_payload_type_get_mime_type(pt);
+    return (m && zphone_strcasecmp(m, "opus") == 0) ? 1 : 0;
 }
 
 void zphone_engine_free_string(char *str) {

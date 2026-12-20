@@ -1,0 +1,197 @@
+name: Build Custom Desktop SDKs (Linux + Windows, libopus 1.6.1 + DRED)
+
+on:
+  workflow_dispatch:
+    inputs:
+      linphone_sdk_branch:
+        description: "linphone-sdk git branch or tag"
+        required: false
+        default: "release/5.3"
+      build_linux:
+        description: "Build Linux x64 SDK"
+        required: false
+        type: boolean
+        default: true
+      build_windows:
+        description: "Build Windows x64 SDK"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux-opus161-sdk:
+    name: Linux x64 SDK (libopus 1.6.1 + DRED)
+    if: ${{ inputs.build_linux != false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout ZPhone repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space on runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/share/swift /usr/local/share/boost \
+            /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential cmake ninja-build meson pkg-config \
+            nasm yasm perl git curl python3 python3-pip python3-six \
+            libasound2-dev libpulse-dev libv4l-dev libudev-dev \
+            libgl1-mesa-dev libglew-dev libx11-dev libxv-dev \
+            libsqlite3-dev libssl-dev zlib1g-dev
+          python3 -m pip install --break-system-packages pystache six
+
+      - name: Clone linphone-sdk and download libopus 1.6.1
+        run: |
+          git clone --branch "${{ inputs.linphone_sdk_branch || 'release/5.3' }}" \
+            https://gitlab.linphone.org/BC/public/linphone-sdk.git linphone-sdk
+          cd linphone-sdk
+          git submodule sync --recursive
+          git submodule update --init --recursive --jobs 4
+          cd ..
+          curl -fsSL "https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz" -o opus-1.6.1.tar.gz
+          tar -xzf opus-1.6.1.tar.gz
+
+      - name: Patch linphone-sdk with libopus 1.6.1 + msopus DRED
+        run: python3 scripts/patch_linphone_sdk_opus161.py linphone-sdk opus-1.6.1
+
+      - name: Configure and build Linux x64 SDK
+        run: |
+          mkdir -p linphone-sdk/build sdk-out
+          cd linphone-sdk/build
+          cmake .. \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG" \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" \
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/sdk-out" \
+            -DENABLE_OPUS=ON \
+            -DENABLE_UNIT_TESTS=OFF \
+            -DENABLE_TESTS_COMPONENT=OFF \
+            -DENABLE_DOC=OFF \
+            -DENABLE_CXX_WRAPPER=OFF \
+            -DENABLE_JAVA_WRAPPER=OFF \
+            -DENABLE_CSHARP_WRAPPER=OFF \
+            -DENABLE_LDAP=OFF \
+            -DENABLE_FLEXIAPI=OFF \
+            -DENABLE_ADVANCED_IM=OFF \
+            -DENABLE_LIME_X3DH=OFF \
+            -DENABLE_QRCODE=OFF \
+            -DENABLE_TOOLS=OFF \
+            -DENABLE_DAEMON=OFF \
+            -DENABLE_STRICT=OFF
+          cmake --build . --parallel "$(nproc)"
+          cmake --install .
+
+      - name: Package Linux SDK archive
+        run: |
+          mkdir -p dist-sdk
+          tar -czf dist-sdk/linphone-sdk-linux-x64-opus161.tar.gz -C sdk-out include lib
+          ls -lh dist-sdk/linphone-sdk-linux-x64-opus161.tar.gz
+
+      - name: Upload Linux SDK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linphone-sdk-linux-x64-opus161
+          path: dist-sdk/linphone-sdk-linux-x64-opus161.tar.gz
+          retention-days: 90
+
+  build-windows-opus161-sdk:
+    name: Windows x64 SDK (libopus 1.6.1 + DRED)
+    if: ${{ inputs.build_windows != false }}
+    runs-on: windows-latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout ZPhone repository
+        uses: actions/checkout@v4
+
+      - name: Install Python modules and nasm/yasm
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip pystache six
+          choco install -y nasm yasm --no-progress
+
+      - name: Clone linphone-sdk and download libopus 1.6.1
+        shell: bash
+        run: |
+          git clone --branch "${{ inputs.linphone_sdk_branch || 'release/5.3' }}" \
+            https://gitlab.linphone.org/BC/public/linphone-sdk.git linphone-sdk
+          cd linphone-sdk
+          git submodule sync --recursive
+          git submodule update --init --recursive --jobs 4
+          cd ..
+          curl -fsSL "https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz" -o opus-1.6.1.tar.gz
+          tar -xzf opus-1.6.1.tar.gz
+
+      - name: Patch linphone-sdk with libopus 1.6.1 + msopus DRED
+        shell: bash
+        run: python scripts/patch_linphone_sdk_opus161.py linphone-sdk opus-1.6.1
+
+      - name: Configure and build Windows x64 SDK
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\Program Files\NASM;C:\ProgramData\chocolatey\bin;$env:PATH"
+          New-Item -ItemType Directory -Force -Path linphone-sdk/build, sdk-out | Out-Null
+          cmake -S linphone-sdk -B linphone-sdk/build -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_INSTALL_PREFIX="$PWD/sdk-out" `
+            -DENABLE_OPUS=ON `
+            -DENABLE_UNIT_TESTS=OFF `
+            -DENABLE_TESTS_COMPONENT=OFF `
+            -DENABLE_DOC=OFF `
+            -DENABLE_CXX_WRAPPER=OFF `
+            -DENABLE_JAVA_WRAPPER=OFF `
+            -DENABLE_CSHARP_WRAPPER=OFF `
+            -DENABLE_LDAP=OFF `
+            -DENABLE_FLEXIAPI=OFF `
+            -DENABLE_ADVANCED_IM=OFF `
+            -DENABLE_LIME_X3DH=OFF `
+            -DENABLE_QRCODE=OFF `
+            -DENABLE_TOOLS=OFF `
+            -DENABLE_DAEMON=OFF `
+            -DENABLE_STRICT=OFF `
+            -DENABLE_WINDOWS_TOOLS_CHECK=OFF
+          cmake --build linphone-sdk/build --config Release --parallel
+          cmake --install linphone-sdk/build --config Release
+
+      - name: Package Windows SDK zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-sdk | Out-Null
+          tar.exe -a -cf dist-sdk/linphone-sdk-windows-x64-opus161.zip -C sdk-out include lib bin
+          Get-Item dist-sdk/linphone-sdk-windows-x64-opus161.zip
+
+      - name: Upload Windows SDK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linphone-sdk-windows-x64-opus161
+          path: dist-sdk/linphone-sdk-windows-x64-opus161.zip
+          retention-days: 90
+
+  publish-desktop-sdk:
+    name: Publish Desktop SDKs (desktop-sdk-opus161)
+    if: ${{ always() && (needs.build-linux-opus161-sdk.result == 'success' || needs.build-windows-opus161-sdk.result == 'success') }}
+    needs: [ build-linux-opus161-sdk, build-windows-opus161-sdk ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built SDK artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-sdk
+          merge-multiple: true
+
+      - name: Publish to service pre-release (desktop-sdk-opus161)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: desktop-sdk-opus161
+          name: "Desktop Custom SDKs (Linux + Windows, libopus 1.6.1 + DRED)"
+          body: |
+            Служебный релиз с предсобранными `linphone-sdk` для Linux x64 и Windows x64 на базе **libopus 1.6.1** (`OPUS_DRED=ON`, `OPUS_DEEP_PLC=ON`) и патчем `msopus.c`.
+            Автоматически подхватывается основным workflow при сборке релизов ZPhone.
+          prerelease: true
+          files: dist-sdk/*

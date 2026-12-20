@@ -62,6 +62,28 @@ OPUS_BW_OPTIONS = [
     (48000, "Opus FB (Fullband — 48 кГц)"),
 ]
 
+OPUS_BITRATE_OPTIONS = [
+    (0, "Авто"),
+    (16, "16 кбит/с"),
+    (24, "24 кбит/с"),
+    (32, "32 кбит/с"),
+    (48, "48 кбит/с"),
+    (64, "64 кбит/с"),
+    (96, "96 кбит/с"),
+]
+
+OPUS_LOSS_OPTIONS = [0, 5, 10, 20, 30, 50]
+
+OPUS_COMPLEXITY_OPTIONS = [
+    (-1, "Авто (9)"),
+    (2, "2 (мин. нагрузка)"),
+    (5, "5 (баланс)"),
+    (8, "8 (высокая)"),
+    (10, "10 (максимум)"),
+]
+
+OPUS_DRED_DUR_OPTIONS = [100, 200, 400, 600, 1000]
+
 REG_STATE_RU = {
     "ok": "Подключён",
     "progress": "Подключение...",
@@ -491,25 +513,70 @@ class SettingsDialogQt(QDialog):
         # Opus tuning
         lay.addWidget(QLabel("<b>Настройки Opus</b>"))
         opus_form = QFormLayout()
-        cur_bw, cur_fec, cur_dtx = self.controller.get_opus_params()
+        opus_s = self.controller.get_opus_settings()
+        has_dred = self.controller.has_opus_dred()
+
         self.opus_bw_combo = QComboBox()
         for i, (val, lbl) in enumerate(OPUS_BW_OPTIONS):
             self.opus_bw_combo.addItem(lbl, val)
-            if val == cur_bw:
+            if val == opus_s["bandwidth"]:
                 self.opus_bw_combo.setCurrentIndex(i)
         self.opus_bw_combo.currentIndexChanged.connect(self._on_opus_changed)
         opus_form.addRow("Полоса Opus:", self.opus_bw_combo)
+
+        self.opus_br_combo = QComboBox()
+        for i, (val, lbl) in enumerate(OPUS_BITRATE_OPTIONS):
+            self.opus_br_combo.addItem(lbl, val)
+            if val == opus_s["bitrate_kbps"]:
+                self.opus_br_combo.setCurrentIndex(i)
+        self.opus_br_combo.currentIndexChanged.connect(self._on_opus_changed)
+        opus_form.addRow("Битрейт (OPUS_SET_BITRATE):", self.opus_br_combo)
+
+        self.opus_loss_combo = QComboBox()
+        for i, perc in enumerate(OPUS_LOSS_OPTIONS):
+            self.opus_loss_combo.addItem(f"{perc}%", perc)
+            if perc == opus_s["packet_loss_perc"]:
+                self.opus_loss_combo.setCurrentIndex(i)
+        self.opus_loss_combo.currentIndexChanged.connect(self._on_opus_changed)
+        opus_form.addRow("Ожидаемые потери (PACKET_LOSS_PERC):", self.opus_loss_combo)
+
+        self.opus_cplx_combo = QComboBox()
+        for i, (val, lbl) in enumerate(OPUS_COMPLEXITY_OPTIONS):
+            self.opus_cplx_combo.addItem(lbl, val)
+            if val == opus_s["complexity"]:
+                self.opus_cplx_combo.setCurrentIndex(i)
+        self.opus_cplx_combo.currentIndexChanged.connect(self._on_opus_changed)
+        opus_form.addRow("Сложность (OPUS_SET_COMPLEXITY):", self.opus_cplx_combo)
+
+        self.opus_dred_dur_combo = QComboBox()
+        for i, ms in enumerate(OPUS_DRED_DUR_OPTIONS):
+            self.opus_dred_dur_combo.addItem(f"{ms} мс", ms)
+            if ms == opus_s["dred_duration_ms"]:
+                self.opus_dred_dur_combo.setCurrentIndex(i)
+        self.opus_dred_dur_combo.setEnabled(has_dred and opus_s["dred"])
+        self.opus_dred_dur_combo.currentIndexChanged.connect(self._on_opus_changed)
+        opus_form.addRow("Глубина DRED (DRED_DURATION):", self.opus_dred_dur_combo)
         lay.addLayout(opus_form)
 
         self.opus_fec_cb = QCheckBox("FEC (useinbandfec=1) — коррекция потерь пакетов")
-        self.opus_fec_cb.setChecked(cur_fec)
+        self.opus_fec_cb.setChecked(opus_s["fec"])
         self.opus_fec_cb.toggled.connect(self._on_opus_changed)
         lay.addWidget(self.opus_fec_cb)
 
         self.opus_dtx_cb = QCheckBox("DTX (usedtx=1) — экономия трафика в паузах")
-        self.opus_dtx_cb.setChecked(cur_dtx)
+        self.opus_dtx_cb.setChecked(opus_s["dtx"])
         self.opus_dtx_cb.toggled.connect(self._on_opus_changed)
         lay.addWidget(self.opus_dtx_cb)
+
+        self.opus_dred_cb = QCheckBox(
+            "DRED (usedred=1) — глубокое восстановление потерь (libopus 1.6.1)"
+            if has_dred
+            else "DRED (usedred=1) — доступно в сборке с libopus 1.6.1"
+        )
+        self.opus_dred_cb.setChecked(opus_s["dred"])
+        self.opus_dred_cb.setEnabled(has_dred)
+        self.opus_dred_cb.toggled.connect(self._on_opus_changed)
+        lay.addWidget(self.opus_dred_cb)
         lay.addSpacing(10)
 
         lay.addWidget(QLabel("<b>Аудиокодеки</b>"))
@@ -546,7 +613,22 @@ class SettingsDialogQt(QDialog):
 
     def _on_opus_changed(self) -> None:
         bw = int(self.opus_bw_combo.currentData() or 0)
-        self.controller.set_opus_params(bw, self.opus_fec_cb.isChecked(), self.opus_dtx_cb.isChecked())
+        br = int(self.opus_br_combo.currentData() or 0)
+        loss = int(self.opus_loss_combo.currentData() if self.opus_loss_combo.currentData() is not None else 10)
+        cplx = int(self.opus_cplx_combo.currentData() if self.opus_cplx_combo.currentData() is not None else -1)
+        dred = self.opus_dred_cb.isChecked()
+        dred_ms = int(self.opus_dred_dur_combo.currentData() or 100)
+        self.opus_dred_dur_combo.setEnabled(self.controller.has_opus_dred() and dred)
+        self.controller.set_opus_params(
+            bw,
+            self.opus_fec_cb.isChecked(),
+            self.opus_dtx_cb.isChecked(),
+            use_dred=dred,
+            dred_duration_ms=dred_ms,
+            bitrate_kbps=br,
+            packet_loss_perc=loss,
+            complexity=cplx,
+        )
 
     # Tab 4: Security & General
     def _build_security_tab(self) -> QWidget:
@@ -622,6 +704,8 @@ class SettingsDialogQt(QDialog):
         info_form.addRow("Версия:", QLabel(f"<b>v{__version__}</b>"))
         info_form.addRow("Дата сборки:", QLabel(f"<b>{BUILD_DATE}</b>"))
         info_form.addRow("Создатель:", QLabel(f"<b>{APP_AUTHOR}</b>"))
+        opus_info = "libopus 1.6.1 (DRED)" if self.controller.has_opus_dred() else "Стандартный (linphone-sdk)"
+        info_form.addRow("Кодек Opus:", QLabel(f"<b>{opus_info}</b>"))
 
         repo_row = QHBoxLayout()
         repo_lbl = QLabel(f'<a href="{APP_URL}">{APP_URL}</a>')
@@ -632,6 +716,45 @@ class SettingsDialogQt(QDialog):
         repo_row.addWidget(repo_btn)
         info_form.addRow("Репозиторий:", repo_row)
         lay.addLayout(info_form)
+
+        # Activation / License section
+        from .. import license as lic
+        if lic.has_call_time_limit():
+            from PySide6.QtWidgets import QApplication
+
+            lay.addSpacing(12)
+            lay.addWidget(QLabel("<b>Активация ZPhone</b>"))
+            unlocked = self.controller.is_license_unlocked()
+            dev_id = self.controller.get_device_id_formatted()
+
+            self.lic_status_lbl = QLabel(
+                "Статус: Активировано (без ограничения длительности)"
+                if unlocked
+                else f"Статус: Ограничение {lic.get_call_limit_seconds()} сек (только для Opus; остальные кодеки без ограничений)"
+            )
+            self.lic_status_lbl.setWordWrap(True)
+            self.lic_status_lbl.setStyleSheet(
+                "color: #33d17a; font-weight: 600;" if unlocked else "color: #ffd166; font-weight: 600;"
+            )
+            lay.addWidget(self.lic_status_lbl)
+
+            dev_row = QHBoxLayout()
+            dev_lbl = QLabel(f"ID устройства: <code>{dev_id}</code>")
+            copy_btn = QPushButton("Копировать ID")
+            copy_btn.clicked.connect(lambda: QApplication.clipboard().setText(dev_id))
+            dev_row.addWidget(dev_lbl, 1)
+            dev_row.addWidget(copy_btn)
+            lay.addLayout(dev_row)
+
+            if not unlocked:
+                act_row = QHBoxLayout()
+                self.lic_key_edit = QLineEdit()
+                self.lic_key_edit.setPlaceholderText("Ключ активации (ZPH1-...)")
+                self.lic_act_btn = QPushButton("Активировать")
+                self.lic_act_btn.clicked.connect(self._on_activate_license)
+                act_row.addWidget(self.lic_key_edit, 1)
+                act_row.addWidget(self.lic_act_btn)
+                lay.addLayout(act_row)
 
         lay.addSpacing(14)
         lay.addWidget(QLabel(f"<b>Обновления программы</b> (текущая: v{__version__})"))
@@ -651,6 +774,18 @@ class SettingsDialogQt(QDialog):
 
         lay.addStretch()
         return w
+
+    def _on_activate_license(self) -> None:
+        key = self.lic_key_edit.text().strip()
+        if self.controller.activate_license(key):
+            self.lic_status_lbl.setText("Статус: Активировано (без ограничения длительности)")
+            self.lic_status_lbl.setStyleSheet("color: #33d17a; font-weight: 600;")
+            self.lic_key_edit.clear()
+            self.lic_key_edit.setVisible(False)
+            self.lic_act_btn.setVisible(False)
+        else:
+            self.lic_status_lbl.setText("Неверный ключ активации для этого устройства")
+            self.lic_status_lbl.setStyleSheet("color: #e05252; font-weight: 600;")
 
     def _on_upd_toggle(self, enabled: bool) -> None:
         self.controller.storage.set_setting("update_check_enabled", "1" if enabled else "0")

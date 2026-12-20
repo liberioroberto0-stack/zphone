@@ -15,7 +15,19 @@ STAGE="$WORK_DIR/pkg"
 ENGINE_SO="$ROOT_DIR/engine/libzphone_engine.so"
 
 echo "=== Подготовка нативного движка libzphone_engine.so ==="
-if [ -f /usr/include/linphone/core.h ]; then
+CUSTOM_SDK_LIB=""
+if [ -n "${ZPHONE_CUSTOM_SDK_DIR:-}" ] && [ -f "$ZPHONE_CUSTOM_SDK_DIR/include/linphone/core.h" ]; then
+    echo "Используется кастомный SDK (libopus 1.6.1 + DRED): $ZPHONE_CUSTOM_SDK_DIR"
+    CUSTOM_SDK_LIB="$ZPHONE_CUSTOM_SDK_DIR/lib"
+    [ -d "$ZPHONE_CUSTOM_SDK_DIR/lib64" ] && [ ! -d "$CUSTOM_SDK_LIB" ] && CUSTOM_SDK_LIB="$ZPHONE_CUSTOM_SDK_DIR/lib64"
+    gcc -O2 -Wall -Wextra -fPIC -std=c11 -DZPHONE_OPUS_DRED=1 \
+        -isystem "$ZPHONE_CUSTOM_SDK_DIR/include" -shared \
+        -Wl,--as-needed -Wl,--no-undefined -Wl,-rpath,'$ORIGIN/sdklib' -Wl,-rpath-link,"$CUSTOM_SDK_LIB" \
+        -o "$ENGINE_SO" \
+        "$ROOT_DIR/engine/zphone_engine.c" \
+        -L"$CUSTOM_SDK_LIB" -llinphone -lmediastreamer -lbctoolbox -lortp -lpthread
+    strip --strip-unneeded "$ENGINE_SO" 2>/dev/null || true
+elif [ -f /usr/include/linphone/core.h ]; then
     make -C "$ROOT_DIR/engine" clean
     make -C "$ROOT_DIR/engine"
     strip --strip-unneeded "$ENGINE_SO" 2>/dev/null || true
@@ -56,6 +68,10 @@ mkdir -p \
 
 # Native C engine
 install -m 0755 "$ENGINE_SO" "$STAGE/usr/lib/zphone/libzphone_engine.so"
+if [ -n "$CUSTOM_SDK_LIB" ] && [ -d "$CUSTOM_SDK_LIB" ]; then
+    mkdir -p "$STAGE/usr/lib/zphone/sdklib"
+    cp -a "$CUSTOM_SDK_LIB"/*.so* "$STAGE/usr/lib/zphone/sdklib/" 2>/dev/null || true
+fi
 
 # Python package (excluding __pycache__ and *.pyc)
 cp -a "$ROOT_DIR/zphone" "$STAGE/usr/share/zphone/"

@@ -46,6 +46,28 @@ OPUS_BW_OPTIONS = [
     (48000, "Opus FB (Fullband — 48 кГц)"),
 ]
 
+OPUS_BITRATE_OPTIONS = [
+    (0, "Авто"),
+    (16, "16 кбит/с"),
+    (24, "24 кбит/с"),
+    (32, "32 кбит/с"),
+    (48, "48 кбит/с"),
+    (64, "64 кбит/с"),
+    (96, "96 кбит/с"),
+]
+
+OPUS_LOSS_OPTIONS = [0, 5, 10, 20, 30, 50]
+
+OPUS_COMPLEXITY_OPTIONS = [
+    (-1, "Авто (9)"),
+    (2, "2 (мин. нагрузка)"),
+    (5, "5 (баланс)"),
+    (8, "8 (высокая)"),
+    (10, "10 (максимум)"),
+]
+
+OPUS_DRED_DUR_OPTIONS = [100, 200, 400, 600, 1000]
+
 REG_STATE_RU = {
     "ok": "Подключён",
     "progress": "Подключение...",
@@ -484,22 +506,51 @@ class SettingsDialog(Adw.PreferencesWindow):
         # Opus tuning group
         opus_grp = Adw.PreferencesGroup(
             title="Настройки Opus",
-            description="Полоса пропускания, коррекция потерь (FEC) и экономия трафика (DTX).",
+            description="Полоса пропускания, битрейт, потери, сложность, FEC, DTX и DRED.",
         )
-        cur_bw, cur_fec, cur_dtx = self.controller.get_opus_params()
+        opus_s = self.controller.get_opus_settings()
+        has_dred = self.controller.has_opus_dred()
+
         self.opus_bw_row = Adw.ComboRow(
             title="Полоса пропускания Opus",
             model=Gtk.StringList.new([lbl for _v, lbl in OPUS_BW_OPTIONS]),
         )
-        bw_idx = next((i for i, (v, _) in enumerate(OPUS_BW_OPTIONS) if v == cur_bw), 0)
+        bw_idx = next((i for i, (v, _) in enumerate(OPUS_BW_OPTIONS) if v == opus_s["bandwidth"]), 0)
         self.opus_bw_row.set_selected(bw_idx)
         self.opus_bw_row.connect("notify::selected", self._on_opus_changed)
         opus_grp.add(self.opus_bw_row)
 
+        self.opus_br_row = Adw.ComboRow(
+            title="Битрейт (OPUS_SET_BITRATE)",
+            model=Gtk.StringList.new([lbl for _v, lbl in OPUS_BITRATE_OPTIONS]),
+        )
+        br_idx = next((i for i, (v, _) in enumerate(OPUS_BITRATE_OPTIONS) if v == opus_s["bitrate_kbps"]), 0)
+        self.opus_br_row.set_selected(br_idx)
+        self.opus_br_row.connect("notify::selected", self._on_opus_changed)
+        opus_grp.add(self.opus_br_row)
+
+        self.opus_loss_row = Adw.ComboRow(
+            title="Ожидаемые потери (OPUS_SET_PACKET_LOSS_PERC)",
+            model=Gtk.StringList.new([f"{p}%" for p in OPUS_LOSS_OPTIONS]),
+        )
+        loss_idx = next((i for i, p in enumerate(OPUS_LOSS_OPTIONS) if p == opus_s["packet_loss_perc"]), 2)
+        self.opus_loss_row.set_selected(loss_idx)
+        self.opus_loss_row.connect("notify::selected", self._on_opus_changed)
+        opus_grp.add(self.opus_loss_row)
+
+        self.opus_cplx_row = Adw.ComboRow(
+            title="Сложность энкодера (OPUS_SET_COMPLEXITY)",
+            model=Gtk.StringList.new([lbl for _v, lbl in OPUS_COMPLEXITY_OPTIONS]),
+        )
+        cplx_idx = next((i for i, (v, _) in enumerate(OPUS_COMPLEXITY_OPTIONS) if v == opus_s["complexity"]), 0)
+        self.opus_cplx_row.set_selected(cplx_idx)
+        self.opus_cplx_row.connect("notify::selected", self._on_opus_changed)
+        opus_grp.add(self.opus_cplx_row)
+
         self.opus_fec_row = Adw.SwitchRow(
             title="FEC (useinbandfec=1)",
             subtitle="Встроенная коррекция потерянных пакетов",
-            active=cur_fec,
+            active=opus_s["fec"],
         )
         self.opus_fec_row.connect("notify::active", self._on_opus_changed)
         opus_grp.add(self.opus_fec_row)
@@ -507,10 +558,34 @@ class SettingsDialog(Adw.PreferencesWindow):
         self.opus_dtx_row = Adw.SwitchRow(
             title="DTX (usedtx=1)",
             subtitle="Прерывистая передача (экономия трафика в паузах)",
-            active=cur_dtx,
+            active=opus_s["dtx"],
         )
         self.opus_dtx_row.connect("notify::active", self._on_opus_changed)
         opus_grp.add(self.opus_dtx_row)
+
+        self.opus_dred_row = Adw.SwitchRow(
+            title="DRED (usedred=1)",
+            subtitle=(
+                "Глубокое восстановление потерь (libopus 1.6.1)"
+                if has_dred
+                else "Доступно в сборке с кастомным SDK libopus 1.6.1"
+            ),
+            active=opus_s["dred"],
+        )
+        self.opus_dred_row.set_sensitive(has_dred)
+        self.opus_dred_row.connect("notify::active", self._on_opus_changed)
+        opus_grp.add(self.opus_dred_row)
+
+        self.opus_dred_dur_row = Adw.ComboRow(
+            title="Глубина DRED (OPUS_SET_DRED_DURATION)",
+            model=Gtk.StringList.new([f"{ms} мс" for ms in OPUS_DRED_DUR_OPTIONS]),
+        )
+        dd_idx = next((i for i, ms in enumerate(OPUS_DRED_DUR_OPTIONS) if ms == opus_s["dred_duration_ms"]), 0)
+        self.opus_dred_dur_row.set_selected(dd_idx)
+        self.opus_dred_dur_row.set_sensitive(has_dred and opus_s["dred"])
+        self.opus_dred_dur_row.connect("notify::selected", self._on_opus_changed)
+        opus_grp.add(self.opus_dred_dur_row)
+
         page.add(opus_grp)
 
         audio_grp = Adw.PreferencesGroup(
@@ -566,9 +641,22 @@ class SettingsDialog(Adw.PreferencesWindow):
 
     def _on_opus_changed(self, *_args) -> None:
         bw = OPUS_BW_OPTIONS[self.opus_bw_row.get_selected()][0]
+        br = OPUS_BITRATE_OPTIONS[self.opus_br_row.get_selected()][0]
+        loss = OPUS_LOSS_OPTIONS[self.opus_loss_row.get_selected()]
+        cplx = OPUS_COMPLEXITY_OPTIONS[self.opus_cplx_row.get_selected()][0]
         fec = self.opus_fec_row.get_active()
         dtx = self.opus_dtx_row.get_active()
-        self.controller.set_opus_params(bw, fec, dtx)
+        dred = self.opus_dred_row.get_active()
+        dred_ms = OPUS_DRED_DUR_OPTIONS[self.opus_dred_dur_row.get_selected()]
+        self.opus_dred_dur_row.set_sensitive(self.controller.has_opus_dred() and dred)
+        self.controller.set_opus_params(
+            bw, fec, dtx,
+            use_dred=dred,
+            dred_duration_ms=dred_ms,
+            bitrate_kbps=br,
+            packet_loss_perc=loss,
+            complexity=cplx,
+        )
 
     # =========================================================================
     # Page 4: Security (ZRTP) & General Preferences
@@ -688,6 +776,10 @@ class SettingsDialog(Adw.PreferencesWindow):
         author_row = Adw.ActionRow(title="Создатель", subtitle=APP_AUTHOR)
         about_grp.add(author_row)
 
+        opus_info = "libopus 1.6.1 (DRED)" if self.controller.has_opus_dred() else "Стандартный (системный liblinphone)"
+        opus_info_row = Adw.ActionRow(title="Кодек Opus", subtitle=opus_info)
+        about_grp.add(opus_info_row)
+
         repo_row = Adw.ActionRow(title="Репозиторий GitHub", subtitle=APP_URL)
         repo_btn = Gtk.Button(label="Открыть")
         repo_btn.set_valign(Gtk.Align.CENTER)
@@ -696,6 +788,41 @@ class SettingsDialog(Adw.PreferencesWindow):
         about_grp.add(repo_row)
 
         page.add(about_grp)
+
+        # Activation / License group
+        from .. import license as lic
+        if lic.has_call_time_limit():
+            lic_grp = Adw.PreferencesGroup(title="Активация ZPhone")
+            unlocked = self.controller.is_license_unlocked()
+            dev_id = self.controller.get_device_id_formatted()
+
+            self.lic_status_row = Adw.ActionRow(
+                title="Статус",
+                subtitle=(
+                    "Активировано (без ограничения длительности)"
+                    if unlocked
+                    else f"Ограничение {lic.get_call_limit_seconds()} сек (только для Opus; остальные кодеки без ограничений)"
+                ),
+            )
+            lic_grp.add(self.lic_status_row)
+
+            dev_row = Adw.ActionRow(title="ID устройства", subtitle=dev_id)
+            copy_btn = Gtk.Button(label="Копировать")
+            copy_btn.set_valign(Gtk.Align.CENTER)
+            copy_btn.connect("clicked", lambda _b, d=dev_id: self._copy_to_clipboard(d))
+            dev_row.add_suffix(copy_btn)
+            lic_grp.add(dev_row)
+
+            if not unlocked:
+                self.lic_entry_row = Adw.EntryRow(title="Ключ активации (ZPH1-...)")
+                act_btn = Gtk.Button(label="Активировать")
+                act_btn.add_css_class("suggested-action")
+                act_btn.set_valign(Gtk.Align.CENTER)
+                act_btn.connect("clicked", self._on_activate_license)
+                self.lic_entry_row.add_suffix(act_btn)
+                lic_grp.add(self.lic_entry_row)
+
+            page.add(lic_grp)
 
         # Updates group
         upd_grp = Adw.PreferencesGroup(
@@ -723,6 +850,20 @@ class SettingsDialog(Adw.PreferencesWindow):
         page.add(upd_grp)
 
         self.add(page)
+
+    def _copy_to_clipboard(self, text: str) -> None:
+        display = Gdk.Display.get_default()
+        if display is not None:
+            display.get_clipboard().set(text)
+
+    def _on_activate_license(self, _btn: Gtk.Button) -> None:
+        key = self.lic_entry_row.get_text().strip()
+        if self.controller.activate_license(key):
+            self.lic_status_row.set_subtitle("Активировано (без ограничения длительности)")
+            self.lic_entry_row.set_text("")
+            self.lic_entry_row.set_visible(False)
+        else:
+            self.lic_status_row.set_subtitle("Неверный ключ активации для этого устройства")
 
     def _on_upd_toggle(self, row: Adw.SwitchRow, _pspec) -> None:
         enabled = row.get_active()
