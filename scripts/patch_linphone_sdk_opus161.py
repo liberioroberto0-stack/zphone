@@ -60,7 +60,7 @@ def patch_external_dependencies_cmake(sdk_dir: Path) -> None:
         '\t\tset(OPUS_BUILD_TESTING OFF)\n'
         '\t\tset(OPUS_BUILD_PROGRAMS OFF)\n'
         '\t\tset(OPUS_INSTALL_PKG_CONFIG_MODULE OFF)\n'
-        '\t\tset(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF)\n'
+        '\t\tset(OPUS_INSTALL_CMAKE_CONFIG_MODULE ON)\n'
         '\t\tadd_subdirectory("external/opus")'
     )
     txt = replace_once(txt, anchor, replacement, "ExternalDependencies.cmake add_opus")
