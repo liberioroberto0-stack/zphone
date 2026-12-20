@@ -22,7 +22,7 @@ if [ -n "${ZPHONE_CUSTOM_SDK_DIR:-}" ] && [ -f "$ZPHONE_CUSTOM_SDK_DIR/include/l
     [ -d "$ZPHONE_CUSTOM_SDK_DIR/lib64" ] && [ ! -d "$CUSTOM_SDK_LIB" ] && CUSTOM_SDK_LIB="$ZPHONE_CUSTOM_SDK_DIR/lib64"
     gcc -O2 -Wall -Wextra -fPIC -std=c11 -DZPHONE_OPUS_DRED=1 \
         -isystem "$ZPHONE_CUSTOM_SDK_DIR/include" -shared \
-        -Wl,--as-needed -Wl,--no-undefined -Wl,-rpath,'$ORIGIN/sdklib' -Wl,-rpath-link,"$CUSTOM_SDK_LIB" \
+        -Wl,--as-needed -Wl,--no-undefined -Wl,--disable-new-dtags -Wl,-rpath,'$ORIGIN/sdklib' -Wl,-rpath-link,"$CUSTOM_SDK_LIB" \
         -o "$ENGINE_SO" \
         "$ROOT_DIR/engine/zphone_engine.c" \
         -L"$CUSTOM_SDK_LIB" -llinphone -lmediastreamer -lbctoolbox -lortp -lpthread
@@ -82,14 +82,12 @@ find "$STAGE/usr/share/zphone" -type f -exec chmod 0644 {} +
 
 # Executable launcher
 cat > "$STAGE/usr/bin/zphone" <<'EOF'
-#!/usr/bin/env python3
-import sys
-
-sys.path.insert(0, "/usr/share/zphone")
-from zphone.app import main
-
-if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+#!/usr/bin/env bash
+if [ -d /usr/lib/zphone/sdklib ]; then
+    export LD_LIBRARY_PATH="/usr/lib/zphone/sdklib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+export PYTHONPATH="/usr/share/zphone${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -c 'import sys; from zphone.app import main; raise SystemExit(main(sys.argv[1:]))' "$@"
 EOF
 chmod 0755 "$STAGE/usr/bin/zphone"
 
