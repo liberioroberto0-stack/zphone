@@ -107,6 +107,7 @@ jobs:
             --clobber 2>$null
           if ($LASTEXITCODE -eq 0 -and (Test-Path build/win-sdk/linphone-sdk-windows-x64-opus161.zip)) {
             Move-Item -Force build/win-sdk/linphone-sdk-windows-x64-opus161.zip build/win-sdk/linphone-sdk.zip
+            "ZPHONE_OPUS_DRED=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
             Write-Host "Using custom Windows SDK with libopus 1.6.1 + DRED"
           } else {
             Write-Host "Custom Windows SDK not built yet; using default SDK 5.3.110"

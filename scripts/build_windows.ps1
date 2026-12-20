@@ -36,7 +36,8 @@ Write-Host "Detected LINPHONE_SDK_DIR = $SdkRoot"
 
 Write-Host "=== Building zphone_engine.dll via CMake ==="
 $EngineBuild = Join-Path $Root "engine\build"
-cmake -S (Join-Path $Root "engine") -B $EngineBuild -A x64 "-DLINPHONE_SDK_DIR=$SdkRoot"
+$DredFlag = if ($env:ZPHONE_OPUS_DRED -eq "1") { "-DZPHONE_OPUS_DRED=ON" } else { "-DZPHONE_OPUS_DRED=OFF" }
+cmake -S (Join-Path $Root "engine") -B $EngineBuild -A x64 "-DLINPHONE_SDK_DIR=$SdkRoot" $DredFlag
 cmake --build $EngineBuild --config Release
 
 $EngineDll = Join-Path $EngineBuild "Release\zphone_engine.dll"

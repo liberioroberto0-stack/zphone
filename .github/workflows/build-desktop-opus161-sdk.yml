@@ -136,9 +136,10 @@ jobs:
       - name: Configure and build Windows x64 SDK
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           $env:PATH = "C:\Program Files\NASM;C:\ProgramData\chocolatey\bin;$env:PATH"
           New-Item -ItemType Directory -Force -Path linphone-sdk/build, sdk-out | Out-Null
-          cmake -S linphone-sdk -B linphone-sdk/build -G "Visual Studio 17 2022" -A x64 `
+          cmake -S linphone-sdk -B linphone-sdk/build -A x64 `
             -DCMAKE_INSTALL_PREFIX="$PWD/sdk-out" `
             -DENABLE_OPUS=ON `
             -DENABLE_UNIT_TESTS=OFF `
@@ -156,8 +157,11 @@ jobs:
             -DENABLE_DAEMON=OFF `
             -DENABLE_STRICT=OFF `
             -DENABLE_WINDOWS_TOOLS_CHECK=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build linphone-sdk/build --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --install linphone-sdk/build --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package Windows SDK zip
         shell: pwsh
