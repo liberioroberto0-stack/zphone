@@ -1,6 +1,8 @@
 package org.zphone.android.sip
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.view.TextureView
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +28,7 @@ import org.zphone.android.data.ChatMsg
 import org.zphone.android.data.CodecItem
 import org.zphone.android.data.Contact
 import org.zphone.android.data.ConversationItem
+import org.zphone.android.data.LicenseManager
 import org.zphone.android.data.SipAccount
 import org.zphone.android.data.ZPhoneDb
 import org.zphone.android.data.extractDisplayFallback
@@ -70,6 +73,69 @@ class SipCoreManager(private val appContext: Context) {
     private val _lastCallStatus = MutableStateFlow("")
     val lastCallStatus: StateFlow<String> = _lastCallStatus.asStateFlow()
 
+    private val _remainingCallLimitSec = MutableStateFlow<Int?>(null)
+    val remainingCallLimitSec: StateFlow<Int?> = _remainingCallLimitSec.asStateFlow()
+
+    private val _licenseUnlocked = MutableStateFlow(LicenseManager.isUnlocked(appContext, db))
+    val licenseUnlocked: StateFlow<Boolean> = _licenseUnlocked.asStateFlow()
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var limitTimerRunnable: Runnable? = null
+    private var limitedCallId: String? = null
+
+    fun getDeviceIdFormatted(): String = LicenseManager.getFormattedDeviceId(appContext)
+
+    fun activateLicense(key: String): Boolean {
+        val ok = LicenseManager.activate(appContext, db, key)
+        _licenseUnlocked.value = LicenseManager.isUnlocked(appContext, db)
+        if (ok) {
+            stopCallLimitTimer()
+        }
+        return ok
+    }
+
+    private fun startCallLimitTimerIfNeeded(call: Call, cid: String) {
+        if (!LicenseManager.hasCallTimeLimit() || _licenseUnlocked.value) return
+        if (limitedCallId == cid && limitTimerRunnable != null) return
+
+        stopCallLimitTimer()
+        limitedCallId = cid
+        val limitSec = LicenseManager.getCallLimitSeconds()
+        val deadlineMs = System.currentTimeMillis() + limitSec * 1000L
+        _remainingCallLimitSec.value = limitSec
+
+        val tick = object : Runnable {
+            override fun run() {
+                if (_licenseUnlocked.value) {
+                    stopCallLimitTimer()
+                    return
+                }
+                val remSec = ((deadlineMs - System.currentTimeMillis() + 999L) / 1000L).toInt()
+                if (remSec <= 0) {
+                    stopCallLimitTimer()
+                    _lastCallStatus.value = "Ограничение разговора ($limitSec сек) — активируйте ZPhone в Настройках"
+                    try {
+                        call.terminate()
+                    } catch (_: Exception) {
+                        core?.currentCall?.terminate()
+                    }
+                } else {
+                    _remainingCallLimitSec.value = remSec
+                    mainHandler.postDelayed(this, 500L)
+                }
+            }
+        }
+        limitTimerRunnable = tick
+        mainHandler.postDelayed(tick, 500L)
+    }
+
+    private fun stopCallLimitTimer() {
+        limitTimerRunnable?.let { mainHandler.removeCallbacks(it) }
+        limitTimerRunnable = null
+        limitedCallId = null
+        _remainingCallLimitSec.value = null
+    }
+
     var onIncomingCallAlert: ((ActiveCallUi) -> Unit)? = null
     var onStopRingingAlert: (() -> Unit)? = null
     var onCallEndedAlert: (() -> Unit)? = null
@@ -109,6 +175,7 @@ class SipCoreManager(private val appContext: Context) {
                 if (!callConnectedAt.containsKey(cid)) {
                     callConnectedAt[cid] = System.currentTimeMillis() / 1000L
                 }
+                startCallLimitTimerIfNeeded(call, cid)
             }
 
             val ui = buildCallUi(call, state)
@@ -151,10 +218,14 @@ class SipCoreManager(private val appContext: Context) {
                     refreshHistoryFlow()
                 }
                 if (core.callsNb == 0) {
+                    stopCallLimitTimer()
                     _activeCall.value = null
                     _incomingCall.value = null
                     onCallEndedAlert?.invoke()
                 } else {
+                    if (limitedCallId == cid) {
+                        stopCallLimitTimer()
+                    }
                     val next = core.currentCall ?: core.calls.firstOrNull()
                     _activeCall.value = next?.let { buildCallUi(it, it.state) }
                 }

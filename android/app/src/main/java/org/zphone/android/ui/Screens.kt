@@ -343,6 +343,7 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
     var showStats by remember { mutableStateOf(false) }
     var stats by remember { mutableStateOf<CallStatsUi?>(null) }
     var elapsed by remember(call.callId) { mutableIntStateOf(call.durationSec) }
+    val remainingLimitSec by mgr.remainingCallLimitSec.collectAsState()
 
     LaunchedEffect(call.callId, call.state, showStats) {
         while (call.state == "StreamsRunning" || call.state == "Connected") {
@@ -403,6 +404,15 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                     fontSize = 15.sp,
                     color = Color(0xFFD0D7E2)
                 )
+                if (remainingLimitSec != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Ограничение разговора: осталось $remainingLimitSec сек",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFFFD166)
+                    )
+                }
             }
         }
 
@@ -965,6 +975,10 @@ fun SettingsScreen(mgr: SipCoreManager) {
     var updateStatus by remember { mutableStateOf("") }
     var updateDownloadUrl by remember { mutableStateOf("") }
     var checkingUpdates by remember { mutableStateOf(false) }
+    val licenseUnlocked by mgr.licenseUnlocked.collectAsState()
+    val deviceIdFormatted = remember { mgr.getDeviceIdFormatted() }
+    var activationKeyInput by remember { mutableStateOf("") }
+    var activationFeedback by remember { mutableStateOf("") }
     val currentVersion = remember {
         try {
             ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.7"
@@ -1298,6 +1312,72 @@ fun SettingsScreen(mgr: SipCoreManager) {
                 }
                 if (updateStatus.isNotBlank()) {
                     Text(updateStatus, fontSize = 12.sp, color = Color(0xFFD0D7E2))
+                }
+            }
+        }
+
+        // Activation / Call Time Limit section (only in builds with CALL_LIMIT_SEC > 0)
+        if (BuildConfig.CALL_LIMIT_SEC > 0) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.Lock, contentDescription = null, tint = if (licenseUnlocked) Color(0xFF33D17A) else Color(0xFFFFD166))
+                        Text("Активация ZPhone", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    }
+                    Text(
+                        if (licenseUnlocked)
+                            "Статус: Активировано (без ограничения длительности)"
+                        else
+                            "Статус: Ограничение разговора ${BuildConfig.CALL_LIMIT_SEC} сек",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (licenseUnlocked) Color(0xFF33D17A) else Color(0xFFFFD166)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("ID устройства:", fontSize = 11.sp, color = Color(0xFF9AA4B2))
+                            Text(deviceIdFormatted, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
+                        }
+                        IconButton(onClick = {
+                            val cb = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cb.setPrimaryClip(ClipData.newPlainText("Device ID", deviceIdFormatted))
+                            Toast.makeText(ctx, "ID устройства скопирован", Toast.LENGTH_SHORT).show()
+                        }) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Копировать ID")
+                        }
+                    }
+                    if (!licenseUnlocked) {
+                        OutlinedTextField(
+                            value = activationKeyInput,
+                            onValueChange = { activationKeyInput = it },
+                            label = { Text("Ключ активации (ZPH1-...)") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+                        Button(onClick = {
+                            val ok = mgr.activateLicense(activationKeyInput)
+                            if (ok) {
+                                activationKeyInput = ""
+                                activationFeedback = "Активация успешна! Ограничение снято."
+                                Toast.makeText(ctx, "Активация успешна!", Toast.LENGTH_SHORT).show()
+                            } else {
+                                activationFeedback = "Неверный ключ активации для этого устройства."
+                            }
+                        }) {
+                            Text("Активировать")
+                        }
+                        if (activationFeedback.isNotBlank()) {
+                            Text(
+                                activationFeedback,
+                                fontSize = 12.sp,
+                                color = if (licenseUnlocked) Color(0xFF33D17A) else Color(0xFFE05252)
+                            )
+                        }
+                    }
                 }
             }
         }

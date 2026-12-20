@@ -10,6 +10,10 @@ android {
 
     val customOpusAar = file("libs/linphone-sdk-android-opus161.aar")
     val useOpus161 = (project.findProperty("useOpus161")?.toString() == "true") || customOpusAar.exists()
+    val callLimitSec = (project.findProperty("callLimitSec")?.toString()?.toIntOrNull())
+        ?: if (useOpus161) 45 else 0
+    val licensePublicKeyB64 = (project.findProperty("licensePubKey")?.toString())
+        ?: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEelCfnBnLsUnG0Wy+MqRT0dFvuALM1Kj2uwttaQn4z31wRsw560yeHSP4Z9Bln726bd48jw66BXOOlteYkWFjAA=="
 
     defaultConfig {
         applicationId = "org.zphone.android"
@@ -26,6 +30,8 @@ android {
             "OPUS_BUILD_INFO",
             if (useOpus161) "\"libopus 1.6.1 (DRED)\"" else "\"Стандартный (linphone-sdk 5.3.60)\""
         )
+        buildConfigField("int", "CALL_LIMIT_SEC", callLimitSec.toString())
+        buildConfigField("String", "LICENSE_PUBLIC_KEY_B64", "\"$licensePublicKeyB64\"")
 
         ndk {
             if (useOpus161) {
