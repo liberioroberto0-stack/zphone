@@ -1287,7 +1287,7 @@ class PhoneController:
         bw = int(self.storage.get_setting("opus_bandwidth", "0") or "0")
         fec = self.storage.get_setting("opus_fec", "1") == "1"
         dtx = self.storage.get_setting("opus_dtx", "0") == "1"
-        dred = self.has_opus_dred() and self.storage.get_setting("opus_dred", "1") == "1"
+        dred = self.has_opus_dred() and self.storage.get_setting("opus_dred", "0") == "1"
         dred_ms = max(10, min(1040, int(self.storage.get_setting("opus_dred_duration_ms", "100") or "100")))
         bitrate = max(0, min(510, int(self.storage.get_setting("opus_bitrate_kbps", "0") or "0")))
         loss = max(0, min(100, int(self.storage.get_setting("opus_packet_loss_perc", "10") or "10")))
@@ -1381,7 +1381,7 @@ class PhoneController:
         return ok
 
     def _start_opus_limit_timer_if_needed(self, call_id: int) -> None:
-        if not self.has_opus_dred():
+        if not self.has_opus_dred() or not self.get_opus_settings()["dred"]:
             return
         from . import license as lic
         if not lic.has_call_time_limit() or lic.is_unlocked(self.storage):
@@ -1399,7 +1399,12 @@ class PhoneController:
         self.remaining_call_limit_sec: Optional[int] = limit_sec
 
         def _tick() -> bool:
-            if lic.is_unlocked(self.storage) or self._limited_call_id != call_id or call_id not in self.active_calls:
+            if (
+                lic.is_unlocked(self.storage)
+                or not self.get_opus_settings()["dred"]
+                or self._limited_call_id != call_id
+                or call_id not in self.active_calls
+            ):
                 self._stop_opus_limit_timer()
                 return False
             rem = int(self._limit_deadline - time.time() + 0.999)
@@ -1407,7 +1412,7 @@ class PhoneController:
                 self._stop_opus_limit_timer()
                 c = self.active_calls.get(call_id)
                 if c:
-                    c.last_message = f"Ограничение Opus 1.6.1 ({limit_sec} сек) — активируйте ZPhone"
+                    c.last_message = f"Лимит Opus DRED ({limit_sec} сек) — активируйте ZPhone"
                 self.hangup_call(call_id)
                 return False
             self.remaining_call_limit_sec = rem

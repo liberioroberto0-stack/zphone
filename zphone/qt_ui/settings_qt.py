@@ -728,9 +728,9 @@ class SettingsDialogQt(QDialog):
             dev_id = self.controller.get_device_id_formatted()
 
             self.lic_status_lbl = QLabel(
-                "Статус: Активировано (без ограничения длительности)"
+                "Статус: Активировано (Opus DRED без ограничений)"
                 if unlocked
-                else f"Статус: Ограничение {lic.get_call_limit_seconds()} сек (только для Opus; остальные кодеки без ограничений)"
+                else f"Статус: Ограничение {lic.get_call_limit_seconds()} сек при включённом Opus DRED (обычный Opus и другие кодеки без ограничений)"
             )
             self.lic_status_lbl.setWordWrap(True)
             self.lic_status_lbl.setStyleSheet(

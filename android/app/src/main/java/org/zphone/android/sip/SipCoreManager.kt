@@ -106,7 +106,7 @@ class SipCoreManager(private val appContext: Context) {
 
     private fun startCallLimitTimerIfNeeded(call: Call, cid: String) {
         if (!LicenseManager.hasCallTimeLimit() || _licenseUnlocked.value) return
-        if (!isCallUsingOpus(call)) return
+        if (!isCallUsingOpus(call) || !getOpusDred()) return
         if (limitedCallId == cid && limitTimerRunnable != null) return
 
         stopCallLimitTimer()
@@ -117,14 +117,14 @@ class SipCoreManager(private val appContext: Context) {
 
         val tick = object : Runnable {
             override fun run() {
-                if (_licenseUnlocked.value) {
+                if (_licenseUnlocked.value || !getOpusDred()) {
                     stopCallLimitTimer()
                     return
                 }
                 val remSec = ((deadlineMs - System.currentTimeMillis() + 999L) / 1000L).toInt()
                 if (remSec <= 0) {
                     stopCallLimitTimer()
-                    _lastCallStatus.value = "Ограничение Opus 1.6.1 ($limitSec сек) — активируйте ZPhone в Настройках"
+                    _lastCallStatus.value = "Лимит Opus DRED ($limitSec сек) — активируйте ZPhone в Настройках"
                     try {
                         call.terminate()
                     } catch (_: Exception) {
@@ -186,7 +186,7 @@ class SipCoreManager(private val appContext: Context) {
                 if (!callConnectedAt.containsKey(cid) && (state == Call.State.Connected || state == Call.State.StreamsRunning)) {
                     callConnectedAt[cid] = System.currentTimeMillis() / 1000L
                 }
-                if (isCallUsingOpus(call)) {
+                if (isCallUsingOpus(call) && getOpusDred()) {
                     startCallLimitTimerIfNeeded(call, cid)
                 } else if (state == Call.State.StreamsRunning && limitedCallId == cid) {
                     stopCallLimitTimer()
@@ -762,7 +762,7 @@ class SipCoreManager(private val appContext: Context) {
     fun getOpusDtx(): Boolean = db.getSetting("opus_dtx", "0") == "1"
 
     fun getOpusDred(): Boolean =
-        BuildConfig.OPUS_DRED_SUPPORTED && db.getSetting("opus_dred", "1") == "1"
+        BuildConfig.OPUS_DRED_SUPPORTED && db.getSetting("opus_dred", "0") == "1"
 
     fun getOpusDredDurationMs(): Int =
         (db.getSetting("opus_dred_duration_ms", "100").toIntOrNull() ?: 100).coerceIn(10, 1040)

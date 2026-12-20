@@ -799,9 +799,9 @@ class SettingsDialog(Adw.PreferencesWindow):
             self.lic_status_row = Adw.ActionRow(
                 title="Статус",
                 subtitle=(
-                    "Активировано (без ограничения длительности)"
+                    "Активировано (Opus DRED без ограничений)"
                     if unlocked
-                    else f"Ограничение {lic.get_call_limit_seconds()} сек (только для Opus; остальные кодеки без ограничений)"
+                    else f"Ограничение {lic.get_call_limit_seconds()} сек при включённом Opus DRED (обычный Opus и другие кодеки без ограничений)"
                 ),
             )
             lic_grp.add(self.lic_status_row)

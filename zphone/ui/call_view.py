@@ -372,7 +372,7 @@ class CallView(Gtk.Box):
         rem = getattr(self.controller, "remaining_call_limit_sec", None)
         if rem is not None:
             self.limit_label.set_markup(
-                f'<span foreground="#FFD166"><b>Лимит Opus 1.6.1: осталось {rem} сек</b></span>'
+                f'<span foreground="#FFD166"><b>Лимит Opus DRED: осталось {rem} сек</b></span>'
             )
             self.limit_label.set_visible(True)
         else:

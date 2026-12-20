@@ -407,7 +407,7 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                 if (remainingLimitSec != null) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Лимит Opus 1.6.1: осталось $remainingLimitSec сек",
+                        "Лимит Opus DRED: осталось $remainingLimitSec сек",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFFFD166)
@@ -1433,9 +1433,9 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     }
                     Text(
                         if (licenseUnlocked)
-                            "Статус: Активировано (без ограничения длительности)"
+                            "Статус: Активировано (Opus DRED без ограничений)"
                         else
-                            "Статус: Ограничение ${BuildConfig.CALL_LIMIT_SEC} сек (только для Opus 1.6.1; остальные кодеки без ограничений)",
+                            "Статус: Ограничение ${BuildConfig.CALL_LIMIT_SEC} сек при включённом Opus DRED (обычный Opus и другие кодеки без ограничений)",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (licenseUnlocked) Color(0xFF33D17A) else Color(0xFFFFD166)

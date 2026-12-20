@@ -571,7 +571,7 @@ class ZPhoneQtWindow(QMainWindow):
         self.call_peer_lbl.setText(f"{call.remote_name}\n{st}")
         rem = getattr(self.controller, "remaining_call_limit_sec", None)
         if rem is not None:
-            self.call_limit_lbl.setText(f"Лимит Opus 1.6.1: осталось {rem} сек")
+            self.call_limit_lbl.setText(f"Лимит Opus DRED: осталось {rem} сек")
             self.call_limit_lbl.setVisible(True)
         else:
             self.call_limit_lbl.setVisible(False)
