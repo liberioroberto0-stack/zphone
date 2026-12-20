@@ -8,9 +8,9 @@ on:
         required: false
         default: "release/5.3"
       android_archs:
-        description: "Android ABIs (comma-separated: arm64,armv7)"
+        description: "Android ABIs (comma-separated: arm64 or arm64,armv7)"
         required: false
-        default: "arm64,armv7"
+        default: "arm64"
 
 permissions:
   contents: write
@@ -93,13 +93,13 @@ jobs:
         run: |
           cd linphone-sdk
           cmake --preset=android-sdk -B build \
-            -DLINPHONESDK_ANDROID_ARCHS="${{ inputs.android_archs || 'arm64,armv7' }}" \
+            -DLINPHONESDK_ANDROID_ARCHS="${{ inputs.android_archs || 'arm64' }}" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG" \
             -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" \
             -DENABLE_OPUS=ON \
             -DENABLE_DOC=OFF
-          cmake --build build --parallel 2
+          cmake --build build --parallel 4
           df -h
 
       - name: Collect built AAR
