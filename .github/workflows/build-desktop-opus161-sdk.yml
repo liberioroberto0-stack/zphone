@@ -106,7 +106,7 @@ jobs:
   build-windows-opus161-sdk:
     name: Windows x64 SDK (libopus 1.6.1 + DRED)
     if: ${{ inputs.build_windows != false }}
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 240
     steps:
       - name: Checkout ZPhone repository
