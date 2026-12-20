@@ -59,6 +59,14 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "requirements-windows.txt"
+
+      - name: Cache liblinphone Windows x64 SDK
+        uses: actions/cache@v4
+        with:
+          path: build/win-sdk/linphone-sdk.zip
+          key: win-linphone-sdk-5.3.110-v1
 
       - name: Build Windows engine DLL, Portable ZIP, and Setup.exe
         shell: pwsh
