@@ -998,9 +998,9 @@ fun SettingsScreen(mgr: SipCoreManager) {
     var activationFeedback by remember { mutableStateOf("") }
     val currentVersion = remember {
         try {
-            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.8"
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.9"
         } catch (_: Exception) {
-            "1.2.8"
+            "1.2.9"
         }
     }
 
