@@ -777,6 +777,11 @@ ZPhoneEngine *zphone_engine_create(
     }
 
     LinphoneFactory *factory = linphone_factory_get();
+#ifndef _WIN32
+    if (access("/usr/share/belr/grammars/vcard_grammar", R_OK) == 0) {
+        linphone_factory_set_top_resources_dir(factory, "/usr/share");
+    }
+#endif
     eng->core = linphone_factory_create_core_3(
         factory,
         lp_rc[0] ? lp_rc : NULL,

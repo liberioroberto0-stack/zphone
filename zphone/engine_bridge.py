@@ -242,6 +242,16 @@ class NativeEngine:
         config_dir.mkdir(parents=True, exist_ok=True)
         zrtp_db = config_dir / "zrtp_secrets.db"
 
+        # Ensure bundled custom liblinphone finds system belr grammars on Linux
+        if sys.platform != "win32" and Path("/usr/share/belr/grammars/vcard_grammar").exists():
+            try:
+                lp = ctypes.CDLL("liblinphone.so.10")
+                lp.linphone_factory_get.restype = ctypes.c_void_p
+                lp.linphone_factory_set_top_resources_dir.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+                lp.linphone_factory_set_top_resources_dir(lp.linphone_factory_get(), b"/usr/share")
+            except Exception:
+                pass
+
         self._handle = self.lib.zphone_engine_create(
             _b(str(config_dir)),
             _b(str(zrtp_db)),
