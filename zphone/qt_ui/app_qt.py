@@ -195,9 +195,12 @@ class ZPhoneQtWindow(QMainWindow):
         tray_menu = QMenu()
         act_show = QAction("Показать / скрыть ZPhone", self)
         act_show.triggered.connect(self.toggle_visible)
+        act_about = QAction("О программе", self)
+        act_about.triggered.connect(lambda: (self.showNormal(), self.activateWindow(), self.open_settings(initial_tab=4)))
         act_quit = QAction("Выход", self)
         act_quit.triggered.connect(self.quit_completely)
         tray_menu.addAction(act_show)
+        tray_menu.addAction(act_about)
         tray_menu.addSeparator()
         tray_menu.addAction(act_quit)
         self.tray.setContextMenu(tray_menu)
@@ -989,8 +992,13 @@ class ZPhoneQtWindow(QMainWindow):
         un = self.controller.storage.total_unread_messages()
         self.tabs.setTabText(2, f"Чаты ({un})" if un else "Чаты")
 
-    def open_settings(self) -> None:
-        dlg = SettingsDialogQt(self, self.controller, on_updated=self._refresh_accounts_header)
+    def open_settings(self, initial_tab: int = 0) -> None:
+        dlg = SettingsDialogQt(
+            self,
+            self.controller,
+            on_updated=self._refresh_accounts_header,
+            initial_tab=initial_tab,
+        )
         dlg.exec()
 
     def toggle_visible(self) -> None:

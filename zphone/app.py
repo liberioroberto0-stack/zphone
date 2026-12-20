@@ -109,6 +109,7 @@ class ZPhoneApplication(Adw.Application):
 
         _add("show-window", lambda _a, _p: self.show_window())
         _add("open-settings", lambda _a, _p: self._action_open_settings())
+        _add("open-about", lambda _a, _p: self._action_open_about())
         _add("refresh-sip", lambda _a, _p: self.controller and self.controller.engine.refresh_registers())
         _add("quit", lambda _a, _p: self.quit_app())
         _add("accept-call", self._action_accept_call, GLib.VariantType.new("i"))
@@ -139,6 +140,11 @@ class ZPhoneApplication(Adw.Application):
         self.show_window()
         if self.window:
             self.window.open_settings()
+
+    def _action_open_about(self) -> None:
+        self.show_window()
+        if self.window:
+            self.window.open_settings(initial_page="about")
 
     def _action_accept_call(self, _act, param: GLib.Variant) -> None:
         call_id = param.get_int32()

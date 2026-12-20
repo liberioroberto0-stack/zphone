@@ -95,6 +95,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import org.zphone.android.BuildConfig
 import org.zphone.android.data.ActiveCallUi
 import org.zphone.android.data.CallStatsUi
 import org.zphone.android.data.Contact
@@ -965,9 +966,9 @@ fun SettingsScreen(mgr: SipCoreManager) {
     var checkingUpdates by remember { mutableStateOf(false) }
     val currentVersion = remember {
         try {
-            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.6"
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.7"
         } catch (_: Exception) {
-            "1.2.6"
+            "1.2.7"
         }
     }
 
@@ -1271,6 +1272,28 @@ fun SettingsScreen(mgr: SipCoreManager) {
                 }
                 if (updateStatus.isNotBlank()) {
                     Text(updateStatus, fontSize = 12.sp, color = Color(0xFFD0D7E2))
+                }
+            }
+        }
+
+        // About section
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.Info, contentDescription = null, tint = Color(0xFF4C8BF5))
+                    Text("О программе", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                }
+                Text("ZPhone — SIP/ZRTP софтфон", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Text("Версия: v$currentVersion", fontSize = 13.sp, color = Color(0xFFD0D7E2))
+                Text("Дата сборки: ${BuildConfig.BUILD_DATE}", fontSize = 13.sp, color = Color(0xFFD0D7E2))
+                Text("Создатель: ${BuildConfig.APP_AUTHOR}", fontSize = 13.sp, color = Color(0xFFD0D7E2))
+                Spacer(Modifier.height(2.dp))
+                OutlinedButton(onClick = {
+                    ctx.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/liberioroberto0-stack/zphone"))
+                    )
+                }) {
+                    Text("Открыть GitHub")
                 }
             }
         }

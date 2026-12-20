@@ -8,7 +8,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk
 
-from .. import __version__
+from .. import APP_AUTHOR, APP_NAME, APP_URL, BUILD_DATE, __version__
 from ..engine_bridge import PhoneController, VIDEO_PREVIEW
 from ..updater import check_latest_release
 from ..models import (
@@ -63,6 +63,7 @@ class SettingsDialog(Adw.PreferencesWindow):
         parent: Gtk.Window,
         controller: PhoneController,
         on_settings_updated: Callable[[], None],
+        initial_page: Optional[str] = None,
     ) -> None:
         super().__init__(
             title="Настройки ZPhone",
@@ -79,6 +80,10 @@ class SettingsDialog(Adw.PreferencesWindow):
         self._build_media_page()
         self._build_codecs_page()
         self._build_security_general_page()
+        self._build_about_page()
+
+        if initial_page:
+            self.set_visible_page_name(initial_page)
 
         self.connect("close-request", self._on_close)
 
@@ -655,6 +660,42 @@ class SettingsDialog(Adw.PreferencesWindow):
         gen_grp.add(self.ring_file_row)
 
         page.add(gen_grp)
+        self.add(page)
+
+    # =========================================================================
+    # Page 5: About & Updates
+    # =========================================================================
+    def _build_about_page(self) -> None:
+        import webbrowser
+
+        page = Adw.PreferencesPage(
+            name="about",
+            title="О программе",
+            icon_name="help-about-symbolic",
+        )
+
+        about_grp = Adw.PreferencesGroup(
+            title=APP_NAME,
+            description="Современный SIP/ZRTP софтфон для аудио, видеозвонков и SIP MESSAGE",
+        )
+
+        ver_row = Adw.ActionRow(title="Версия", subtitle=f"v{__version__}")
+        about_grp.add(ver_row)
+
+        date_row = Adw.ActionRow(title="Дата сборки", subtitle=BUILD_DATE)
+        about_grp.add(date_row)
+
+        author_row = Adw.ActionRow(title="Создатель", subtitle=APP_AUTHOR)
+        about_grp.add(author_row)
+
+        repo_row = Adw.ActionRow(title="Репозиторий GitHub", subtitle=APP_URL)
+        repo_btn = Gtk.Button(label="Открыть")
+        repo_btn.set_valign(Gtk.Align.CENTER)
+        repo_btn.connect("clicked", lambda _b: webbrowser.open(APP_URL))
+        repo_row.add_suffix(repo_btn)
+        about_grp.add(repo_row)
+
+        page.add(about_grp)
 
         # Updates group
         upd_grp = Adw.PreferencesGroup(

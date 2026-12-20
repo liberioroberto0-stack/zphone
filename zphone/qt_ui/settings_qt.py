@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__
+from .. import APP_AUTHOR, APP_NAME, APP_URL, BUILD_DATE, __version__
 from ..engine_bridge import PhoneController, VIDEO_PREVIEW
 from ..updater import check_latest_release
 from ..models import (
@@ -229,6 +229,7 @@ class SettingsDialogQt(QDialog):
         parent: QWidget,
         controller: PhoneController,
         on_updated: Callable[[], None],
+        initial_tab: int = 0,
     ) -> None:
         super().__init__(parent)
         self.controller = controller
@@ -247,6 +248,9 @@ class SettingsDialogQt(QDialog):
         tabs.addTab(self._build_media_tab(), "Аудио и Видео")
         tabs.addTab(self._build_codecs_tab(), "Кодеки")
         tabs.addTab(self._build_security_tab(), "Безопасность и Общие")
+        tabs.addTab(self._build_about_tab(), "О программе")
+        if 0 <= initial_tab < tabs.count():
+            tabs.setCurrentIndex(initial_tab)
         layout.addWidget(tabs)
 
         close_btn = QPushButton("Закрыть")
@@ -598,8 +602,38 @@ class SettingsDialogQt(QDialog):
         form.addRow("", self.tray_cb)
         form.addRow("", self.notif_cb)
         lay.addLayout(form)
+        lay.addStretch()
+        return w
 
-        lay.addSpacing(12)
+    # Tab 5: About & Updates
+    def _build_about_tab(self) -> QWidget:
+        import webbrowser
+
+        w = QWidget()
+        lay = QVBoxLayout(w)
+
+        title_lbl = QLabel(f"<h2>{APP_NAME}</h2>")
+        lay.addWidget(title_lbl)
+        desc_lbl = QLabel("Современный SIP/ZRTP софтфон для аудио, видеозвонков и SIP MESSAGE.")
+        desc_lbl.setWordWrap(True)
+        lay.addWidget(desc_lbl)
+
+        info_form = QFormLayout()
+        info_form.addRow("Версия:", QLabel(f"<b>v{__version__}</b>"))
+        info_form.addRow("Дата сборки:", QLabel(f"<b>{BUILD_DATE}</b>"))
+        info_form.addRow("Создатель:", QLabel(f"<b>{APP_AUTHOR}</b>"))
+
+        repo_row = QHBoxLayout()
+        repo_lbl = QLabel(f'<a href="{APP_URL}">{APP_URL}</a>')
+        repo_lbl.setOpenExternalLinks(True)
+        repo_btn = QPushButton("Открыть GitHub")
+        repo_btn.clicked.connect(lambda: webbrowser.open(APP_URL))
+        repo_row.addWidget(repo_lbl, 1)
+        repo_row.addWidget(repo_btn)
+        info_form.addRow("Репозиторий:", repo_row)
+        lay.addLayout(info_form)
+
+        lay.addSpacing(14)
         lay.addWidget(QLabel(f"<b>Обновления программы</b> (текущая: v{__version__})"))
         self.upd_en_cb = QCheckBox("Разрешить проверку обновлений с GitHub")
         self.upd_en_cb.setChecked(self.controller.storage.get_setting("update_check_enabled", "1") == "1")

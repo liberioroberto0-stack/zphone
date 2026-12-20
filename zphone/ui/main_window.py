@@ -76,6 +76,7 @@ class MainWindow(Adw.ApplicationWindow):
         menu_model = Gio.Menu()
         menu_model.append("Настройки и SIP-аккаунты", "app.open-settings")
         menu_model.append("Переподключить SIP", "app.refresh-sip")
+        menu_model.append("О программе", "app.open-about")
         menu_model.append("Выход (полностью)", "app.quit")
 
         menu_btn = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu_model)
@@ -223,8 +224,13 @@ class MainWindow(Adw.ApplicationWindow):
         self.view_stack.set_visible_child_name("chat")
         self.chat_view.open_peer(peer_uri)
 
-    def open_settings(self) -> None:
-        dlg = SettingsDialog(self, self.controller, on_settings_updated=self._on_settings_closed)
+    def open_settings(self, initial_page: Optional[str] = None) -> None:
+        dlg = SettingsDialog(
+            self,
+            self.controller,
+            on_settings_updated=self._on_settings_closed,
+            initial_page=initial_page,
+        )
         dlg.present()
 
     def _on_settings_closed(self) -> None:
