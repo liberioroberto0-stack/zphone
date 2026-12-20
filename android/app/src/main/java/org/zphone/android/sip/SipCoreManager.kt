@@ -1,0 +1,675 @@
+package org.zphone.android.sip
+
+import android.content.Context
+import android.view.TextureView
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
+import org.linphone.core.Account
+import org.linphone.core.AudioDevice
+import org.linphone.core.Call
+import org.linphone.core.ChatMessage
+import org.linphone.core.ChatRoom
+import org.linphone.core.Core
+import org.linphone.core.CoreListenerStub
+import org.linphone.core.Factory
+import org.linphone.core.MediaEncryption
+import org.linphone.core.Reason
+import org.linphone.core.RegistrationState
+import org.linphone.core.TransportType
+import org.zphone.android.data.ActiveCallUi
+import org.zphone.android.data.CallRecord
+import org.zphone.android.data.ChatMsg
+import org.zphone.android.data.CodecItem
+import org.zphone.android.data.Contact
+import org.zphone.android.data.ConversationItem
+import org.zphone.android.data.SipAccount
+import org.zphone.android.data.ZPhoneDb
+import org.zphone.android.data.extractDisplayFallback
+import org.zphone.android.data.normalizeSipUri
+import java.io.File
+import java.net.Inet4Address
+import java.net.NetworkInterface
+
+class SipCoreManager(private val appContext: Context) {
+
+    val db = ZPhoneDb(appContext)
+    private var core: Core? = null
+    private val accountMap = mutableMapOf<Long, Account>()
+    private val regStatusMap = mutableMapOf<Long, Pair<String, String>>()
+    private val callLoggedSet = mutableSetOf<String>()
+    private val callConnectedAt = mutableMapOf<String, Long>()
+
+    private val _accounts = MutableStateFlow<List<SipAccount>>(emptyList())
+    val accounts: StateFlow<List<SipAccount>> = _accounts.asStateFlow()
+
+    private val _activeCall = MutableStateFlow<ActiveCallUi?>(null)
+    val activeCall: StateFlow<ActiveCallUi?> = _activeCall.asStateFlow()
+
+    private val _incomingCall = MutableStateFlow<ActiveCallUi?>(null)
+    val incomingCall: StateFlow<ActiveCallUi?> = _incomingCall.asStateFlow()
+
+    private val _conversations = MutableStateFlow<List<ConversationItem>>(emptyList())
+    val conversations: StateFlow<List<ConversationItem>> = _conversations.asStateFlow()
+
+    private val _history = MutableStateFlow<List<CallRecord>>(emptyList())
+    val history: StateFlow<List<CallRecord>> = _history.asStateFlow()
+
+    private val _contacts = MutableStateFlow<List<Contact>>(emptyList())
+    val contacts: StateFlow<List<Contact>> = _contacts.asStateFlow()
+
+    private val _unreadCount = MutableStateFlow(0)
+    val unreadCount: StateFlow<Int> = _unreadCount.asStateFlow()
+
+    private val _localDirectUri = MutableStateFlow("sip:0.0.0.0:5060")
+    val localDirectUri: StateFlow<String> = _localDirectUri.asStateFlow()
+
+    var onIncomingCallAlert: ((ActiveCallUi) -> Unit)? = null
+    var onCallEndedAlert: (() -> Unit)? = null
+    var onMessageAlert: ((ChatMsg) -> Unit)? = null
+    var onStatusChanged: ((String) -> Unit)? = null
+
+    private val listener = object : CoreListenerStub() {
+        override fun onAccountRegistrationStateChanged(
+            core: Core,
+            account: Account,
+            state: RegistrationState,
+            message: String
+        ) {
+            val accId = accountMap.entries.firstOrNull { it.value == account }?.key
+            if (accId != null) {
+                val st = when (state) {
+                    RegistrationState.Ok -> "ok"
+                    RegistrationState.Progress -> "progress"
+                    RegistrationState.Failed -> "failed"
+                    RegistrationState.Cleared -> "cleared"
+                    else -> "none"
+                }
+                regStatusMap[accId] = st to message
+                refreshAccountsFlow()
+                notifyServiceStatus()
+            }
+        }
+
+        override fun onCallStateChanged(
+            core: Core,
+            call: Call,
+            state: Call.State,
+            message: String
+        ) {
+            val cid = call.callLog.callId ?: call.hashCode().toString()
+            if (state == Call.State.Connected || state == Call.State.StreamsRunning) {
+                if (!callConnectedAt.containsKey(cid)) {
+                    callConnectedAt[cid] = System.currentTimeMillis() / 1000L
+                }
+            }
+
+            val ui = buildCallUi(call, state)
+            if (state == Call.State.IncomingReceived || state == Call.State.PushIncomingReceived) {
+                _incomingCall.value = ui
+                onIncomingCallAlert?.invoke(ui)
+            } else if (_incomingCall.value?.callId == cid && state != Call.State.IncomingEarlyMedia) {
+                _incomingCall.value = null
+            }
+
+            if (state == Call.State.End || state == Call.State.Error || state == Call.State.Released) {
+                if (callLoggedSet.add(cid)) {
+                    val connAt = callConnectedAt.remove(cid)
+                    val dur = if (connAt != null) {
+                        maxOf(call.duration, ((System.currentTimeMillis() / 1000L) - connAt).toInt())
+                    } else 0
+                    val status = when {
+                        connAt != null -> "answered"
+                        state == Call.State.Error -> "failed"
+                        call.dir == Call.Dir.Incoming -> if (message.contains("declin", true)) "declined" else "missed"
+                        else -> "missed"
+                    }
+                    db.addCallRecord(
+                        CallRecord(
+                            direction = if (call.dir == Call.Dir.Incoming) "incoming" else "outgoing",
+                            remoteUri = ui.remoteUri,
+                            remoteName = ui.remoteName,
+                            startedAt = System.currentTimeMillis() / 1000L,
+                            durationSec = dur,
+                            status = status,
+                            hasVideo = ui.hasVideo || ui.remoteVideo,
+                            encryption = ui.encryptionMode,
+                            zrtpVerified = ui.sasVerified
+                        )
+                    )
+                    refreshHistoryFlow()
+                }
+                if (core.callsNb == 0) {
+                    _activeCall.value = null
+                    _incomingCall.value = null
+                    onCallEndedAlert?.invoke()
+                } else {
+                    val next = core.currentCall ?: core.calls.firstOrNull()
+                    _activeCall.value = next?.let { buildCallUi(it, it.state) }
+                }
+            } else {
+                _activeCall.value = ui
+            }
+            notifyServiceStatus()
+        }
+
+        override fun onCallEncryptionChanged(
+            core: Core,
+            call: Call,
+            mediaEncryptionEnabled: Boolean,
+            authenticationToken: String?
+        ) {
+            _activeCall.value = buildCallUi(call, call.state)
+        }
+
+        override fun onMessageReceived(
+            core: Core,
+            chatRoom: ChatRoom,
+            message: ChatMessage
+        ) {
+            if (message.isOutgoing) return
+            val text = message.utf8Text ?: return
+            val fromUri = normalizeSipUri(message.fromAddress.asStringUriOnly())
+            val fromDisp = message.fromAddress.displayName ?: message.fromAddress.username ?: ""
+            val saved = db.addMessage(
+                ChatMsg(
+                    peerUri = fromUri,
+                    peerName = db.resolveName(fromUri, fromDisp),
+                    direction = "in",
+                    body = text,
+                    timestamp = if (message.time > 0) message.time else System.currentTimeMillis() / 1000L,
+                    status = "received",
+                    isRead = false
+                )
+            )
+            refreshMessagesFlow()
+            onMessageAlert?.invoke(saved)
+        }
+    }
+
+    @Synchronized
+    fun ensureStarted() {
+        if (core != null) {
+            refreshLocalDirectUri()
+            return
+        }
+        val factory = Factory.instance()
+        val rcFile = File(appContext.filesDir, "linphonerc").absolutePath
+        val c = factory.createCore(rcFile, null, appContext)
+        c.setUserAgent("ZPhone-Android", "1.2.0")
+        c.isDnsSrvEnabled = true
+        c.isEchoCancellationEnabled = true
+        c.isAutoIterateEnabled = true
+
+        // ZRTP secrets cache & default ZRTP encryption
+        c.zrtpSecretsFile = File(appContext.filesDir, "zrtp_secrets.db").absolutePath
+        val enc = db.getSetting("default_encryption", "2").toIntOrNull() ?: 2
+        val mand = db.getSetting("mandatory_encryption", "0") == "1"
+        c.mediaEncryption = intToMediaEncryption(enc)
+        c.isMediaEncryptionMandatory = mand
+
+        // Video capture & display enabled; accept incoming video, don't force on audio calls
+        c.isVideoCaptureEnabled = true
+        c.isVideoDisplayEnabled = true
+        val vpol = factory.createVideoActivationPolicy()
+        vpol.automaticallyAccept = true
+        vpol.automaticallyInitiate = false
+        c.videoActivationPolicy = vpol
+
+        applyLocalSipPort(c, getLocalSipPort())
+
+        c.addListener(listener)
+        c.start()
+        core = c
+
+        syncAllAccounts()
+        applySavedCodecs()
+        refreshAllFlows()
+        refreshLocalDirectUri()
+        notifyServiceStatus()
+    }
+
+    fun getLocalSipPort(): Int = db.getSetting("local_sip_port", "5060").toIntOrNull() ?: 5060
+
+    fun setLocalSipPort(port: Int) {
+        val safe = port.coerceIn(0, 65535)
+        db.setSetting("local_sip_port", safe.toString())
+        core?.let { applyLocalSipPort(it, safe) }
+        refreshLocalDirectUri()
+        notifyServiceStatus()
+    }
+
+    private fun applyLocalSipPort(c: Core, port: Int) {
+        val tr = c.transports
+        val p = if (port == 0) -1 else port
+        tr.udpPort = p
+        tr.tcpPort = p
+        tr.tlsPort = -1
+        c.transports = tr
+    }
+
+    fun refreshLocalDirectUri(): String {
+        val ip = getLocalIpv4()
+        val usedPort = core?.transportsUsed?.udpPort?.takeIf { it > 0 } ?: getLocalSipPort()
+        val uri = "sip:$ip:$usedPort"
+        _localDirectUri.value = uri
+        return uri
+    }
+
+    private fun getLocalIpv4(): String {
+        return try {
+            val ifaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            var fallback = "127.0.0.1"
+            for (ni in ifaces) {
+                if (!ni.isUp || ni.isLoopback) continue
+                for (addr in ni.inetAddresses.toList()) {
+                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                        val host = addr.hostAddress ?: continue
+                        if (ni.name.startsWith("wlan") || ni.name.startsWith("eth") || ni.name.startsWith("wg") || ni.name.startsWith("tun")) {
+                            return host
+                        }
+                        fallback = host
+                    }
+                }
+            }
+            fallback
+        } catch (_: Exception) {
+            "127.0.0.1"
+        }
+    }
+
+    fun syncAllAccounts() {
+        val c = core ?: return
+        c.clearAccounts()
+        c.clearAllAuthInfo()
+        accountMap.clear()
+
+        val list = db.listAccounts()
+        for (acc in list) {
+            if (!acc.enabled || acc.username.isBlank() || acc.domain.isBlank()) continue
+            val auth = Factory.instance().createAuthInfo(
+                acc.username,
+                acc.authUser.ifBlank { acc.username },
+                acc.password,
+                null,
+                null,
+                acc.domain
+            )
+            c.addAuthInfo(auth)
+
+            val identity = Factory.instance().createAddress("sip:${acc.username}@${acc.domain}") ?: continue
+            if (acc.displayName.isNotBlank()) identity.displayName = acc.displayName
+
+            val server = Factory.instance().createAddress("sip:${acc.domain}") ?: continue
+            if (acc.port > 0) server.port = acc.port
+            server.transport = when (acc.transport) {
+                0 -> TransportType.Udp
+                1 -> TransportType.Tcp
+                else -> TransportType.Tls
+            }
+
+            val params = c.createAccountParams()
+            params.identityAddress = identity
+            params.serverAddress = server
+            params.isRegisterEnabled = true
+            params.expires = acc.expires.coerceAtLeast(60)
+
+            if (acc.outboundProxy.isNotBlank()) {
+                val route = Factory.instance().createAddress(acc.outboundProxy)
+                if (route != null) {
+                    params.routesAddresses = arrayOf(route)
+                    params.isOutboundProxyEnabled = true
+                }
+            }
+
+            if (acc.stunServer.isNotBlank() || acc.iceEnabled) {
+                val nat = c.createNatPolicy()
+                if (acc.stunServer.isNotBlank()) {
+                    nat.stunServer = acc.stunServer
+                    nat.isStunEnabled = true
+                }
+                nat.isIceEnabled = acc.iceEnabled
+                params.natPolicy = nat
+            }
+
+            val lpAcc = c.createAccount(params)
+            c.addAccount(lpAcc)
+            if (acc.isDefault || c.defaultAccount == null) {
+                c.defaultAccount = lpAcc
+            }
+            accountMap[acc.id] = lpAcc
+        }
+        refreshAccountsFlow()
+    }
+
+    fun saveAccount(acc: SipAccount) {
+        db.saveAccount(acc)
+        syncAllAccounts()
+    }
+
+    fun deleteAccount(id: Long) {
+        db.deleteAccount(id)
+        regStatusMap.remove(id)
+        syncAllAccounts()
+    }
+
+    fun refreshRegisters() {
+        core?.refreshRegisters()
+    }
+
+    // Calls (supports both SIP server and Direct IP calls without any account!)
+    fun makeCall(rawTarget: String, withVideo: Boolean): Boolean {
+        val c = core ?: return false
+        val defDomain = db.listAccounts().firstOrNull { it.isDefault && it.enabled }?.domain ?: ""
+        val norm = normalizeSipUri(rawTarget, defDomain)
+        if (norm.isBlank()) return false
+
+        val addr = c.interpretUrl(norm) ?: Factory.instance().createAddress(norm) ?: return false
+        val params = c.createCallParams(null) ?: return false
+        params.isAudioEnabled = true
+        params.isVideoEnabled = withVideo
+        val enc = db.getSetting("default_encryption", "2").toIntOrNull() ?: 2
+        params.mediaEncryption = intToMediaEncryption(enc)
+        return c.inviteAddressWithParams(addr, params) != null
+    }
+
+    fun acceptIncoming(withVideo: Boolean) {
+        val c = core ?: return
+        val call = c.calls.firstOrNull {
+            it.state == Call.State.IncomingReceived || it.state == Call.State.PushIncomingReceived
+        } ?: return
+        val params = c.createCallParams(call) ?: return
+        params.isAudioEnabled = true
+        params.isVideoEnabled = withVideo
+        call.acceptWithParams(params)
+    }
+
+    fun declineIncoming() {
+        val c = core ?: return
+        val call = c.calls.firstOrNull {
+            it.state == Call.State.IncomingReceived || it.state == Call.State.PushIncomingReceived
+        } ?: return
+        call.decline(Reason.Declined)
+    }
+
+    fun hangupCurrent() {
+        val c = core ?: return
+        (c.currentCall ?: c.calls.firstOrNull())?.terminate()
+    }
+
+    fun toggleMute() {
+        val c = core ?: return
+        c.isMicEnabled = !c.isMicEnabled
+        (c.currentCall ?: c.calls.firstOrNull())?.let { _activeCall.value = buildCallUi(it, it.state) }
+    }
+
+    fun toggleSpeaker() {
+        val c = core ?: return
+        val call = c.currentCall ?: c.calls.firstOrNull() ?: return
+        val isSpk = call.outputAudioDevice?.type == AudioDevice.Type.Speaker
+        val targetType = if (isSpk) AudioDevice.Type.Earpiece else AudioDevice.Type.Speaker
+        val target = c.extendedAudioDevices.firstOrNull { it.type == targetType }
+        if (target != null) {
+            call.outputAudioDevice = target
+        }
+        _activeCall.value = buildCallUi(call, call.state)
+    }
+
+    fun toggleHold() {
+        val c = core ?: return
+        val call = c.currentCall ?: c.calls.firstOrNull() ?: return
+        if (call.state == Call.State.Paused || call.state == Call.State.Pausing) {
+            call.resume()
+        } else {
+            call.pause()
+        }
+    }
+
+    fun toggleVideo() {
+        val c = core ?: return
+        val call = c.currentCall ?: c.calls.firstOrNull() ?: return
+        val params = c.createCallParams(call) ?: return
+        params.isVideoEnabled = !call.currentParams.isVideoEnabled
+        call.update(params)
+    }
+
+    fun toggleCamera() {
+        val c = core ?: return
+        val call = c.currentCall ?: c.calls.firstOrNull() ?: return
+        call.isCameraEnabled = !call.isCameraEnabled
+        _activeCall.value = buildCallUi(call, call.state)
+    }
+
+    fun switchCamera() {
+        val c = core ?: return
+        val devices = c.videoDevicesList.filter { !it.contains("StaticImage", true) }
+        if (devices.size < 2) return
+        val cur = c.videoDevice
+        val next = devices.firstOrNull { it != cur } ?: return
+        c.videoDevice = next
+    }
+
+    fun sendDtmf(digit: Char) {
+        val c = core ?: return
+        (c.currentCall ?: c.calls.firstOrNull())?.sendDtmf(digit)
+    }
+
+    fun blindTransfer(target: String) {
+        val c = core ?: return
+        val call = c.currentCall ?: c.calls.firstOrNull() ?: return
+        val defDomain = db.listAccounts().firstOrNull { it.isDefault && it.enabled }?.domain ?: ""
+        val addr = c.interpretUrl(normalizeSipUri(target, defDomain)) ?: return
+        call.transferTo(addr)
+    }
+
+    fun setZrtpVerified(verified: Boolean) {
+        val c = core ?: return
+        val call = c.currentCall ?: c.calls.firstOrNull() ?: return
+        call.authenticationTokenVerified = verified
+        _activeCall.value = buildCallUi(call, call.state)
+    }
+
+    fun attachVideoViews(remoteView: TextureView?, previewView: TextureView?) {
+        val c = core ?: return
+        c.nativeVideoWindowId = remoteView
+        c.nativePreviewWindowId = previewView
+    }
+
+    // SIP MESSAGE (works with SIP server AND direct IP!)
+    fun sendSipMessage(rawPeer: String, text: String): Boolean {
+        val body = text.trim()
+        if (body.isEmpty()) return false
+        val c = core ?: return false
+        val defDomain = db.listAccounts().firstOrNull { it.isDefault && it.enabled }?.domain ?: ""
+        val norm = normalizeSipUri(rawPeer, defDomain)
+        val peerAddr = c.interpretUrl(norm) ?: Factory.instance().createAddress(norm) ?: return false
+
+        val crParams = c.createDefaultChatRoomParams()
+        crParams.backend = ChatRoom.Backend.Basic
+        crParams.isGroupEnabled = false
+        crParams.isEncryptionEnabled = false
+
+        val localAddr = c.defaultAccount?.params?.identityAddress
+        val room = c.searchChatRoom(crParams, localAddr, peerAddr, emptyArray())
+            ?: c.createChatRoom(crParams, localAddr, arrayOf(peerAddr))
+            ?: return false
+
+        val msg = room.createMessageFromUtf8(body)
+        msg.send()
+        db.addMessage(
+            ChatMsg(
+                peerUri = norm,
+                peerName = db.resolveName(norm),
+                direction = "out",
+                body = body,
+                timestamp = System.currentTimeMillis() / 1000L,
+                status = "delivered",
+                isRead = true
+            )
+        )
+        refreshMessagesFlow()
+        return true
+    }
+
+    fun markRead(peerUri: String) {
+        db.markConversationRead(peerUri)
+        refreshMessagesFlow()
+    }
+
+    // Codecs
+    fun getCodecs(isVideo: Boolean): List<CodecItem> {
+        val c = core ?: return emptyList()
+        val pts = if (isVideo) c.videoPayloadTypes else c.audioPayloadTypes
+        return pts.map { pt ->
+            CodecItem(
+                mime = pt.mimeType,
+                clockRate = pt.clockRate,
+                channels = pt.channels,
+                enabled = pt.enabled(),
+                isVideo = isVideo
+            )
+        }
+    }
+
+    fun setCodecEnabled(item: CodecItem, enabled: Boolean) {
+        val c = core ?: return
+        val pts = if (item.isVideo) c.videoPayloadTypes else c.audioPayloadTypes
+        pts.firstOrNull {
+            it.mimeType.equals(item.mime, true) &&
+                it.clockRate == item.clockRate &&
+                it.channels == item.channels
+        }?.enable(enabled)
+
+        val prefs = try {
+            JSONObject(db.getSetting("codec_prefs", "{}").ifBlank { "{}" })
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        prefs.put(item.key, enabled)
+        db.setSetting("codec_prefs", prefs.toString())
+    }
+
+    private fun applySavedCodecs() {
+        val raw = db.getSetting("codec_prefs", "")
+        if (raw.isBlank()) return
+        val prefs = try { JSONObject(raw) } catch (_: Exception) { return }
+        for (isVideo in listOf(false, true)) {
+            for (c in getCodecs(isVideo)) {
+                if (prefs.has(c.key)) {
+                    val v = prefs.optBoolean(c.key, c.enabled)
+                    val pts = if (isVideo) core?.videoPayloadTypes else core?.audioPayloadTypes
+                    pts?.firstOrNull {
+                        it.mimeType.equals(c.mime, true) &&
+                            it.clockRate == c.clockRate &&
+                            it.channels == c.channels
+                    }?.enable(v)
+                }
+            }
+        }
+    }
+
+    fun setDefaultEncryption(enc: Int, mandatory: Boolean) {
+        db.setSetting("default_encryption", enc.toString())
+        db.setSetting("mandatory_encryption", if (mandatory) "1" else "0")
+        core?.mediaEncryption = intToMediaEncryption(enc)
+        core?.isMediaEncryptionMandatory = mandatory
+    }
+
+    private fun intToMediaEncryption(v: Int): MediaEncryption = when (v) {
+        1 -> MediaEncryption.SRTP
+        2 -> MediaEncryption.ZRTP
+        3 -> MediaEncryption.DTLS
+        else -> MediaEncryption.None
+    }
+
+    private fun buildCallUi(call: Call, state: Call.State): ActiveCallUi {
+        val cid = call.callLog.callId ?: call.hashCode().toString()
+        val uri = normalizeSipUri(call.remoteAddress.asStringUriOnly())
+        val disp = call.remoteAddress.displayName ?: call.remoteAddress.username ?: ""
+        val enc = call.currentParams.mediaEncryption
+        val encName = when (enc) {
+            MediaEncryption.ZRTP -> "ZRTP"
+            MediaEncryption.SRTP -> "SRTP"
+            MediaEncryption.DTLS -> "DTLS"
+            else -> "None"
+        }
+        return ActiveCallUi(
+            callId = cid,
+            remoteUri = uri,
+            remoteName = db.resolveName(uri, disp),
+            direction = if (call.dir == Call.Dir.Incoming) "incoming" else "outgoing",
+            state = state.name,
+            hasVideo = call.currentParams.isVideoEnabled,
+            remoteVideo = call.remoteParams?.isVideoEnabled == true,
+            isPaused = state == Call.State.Paused || state == Call.State.Pausing,
+            isMuted = core?.isMicEnabled == false,
+            isSpeaker = call.outputAudioDevice?.type == AudioDevice.Type.Speaker,
+            cameraEnabled = call.isCameraEnabled,
+            encryptionMode = encName,
+            encrypted = enc != MediaEncryption.None,
+            sasToken = call.authenticationToken ?: "",
+            sasVerified = call.authenticationTokenVerified,
+            durationSec = call.duration
+        )
+    }
+
+    // Contacts & Flows
+    fun saveContact(contact: Contact) {
+        db.saveContact(contact)
+        refreshAllFlows()
+    }
+
+    fun deleteContact(id: Long) {
+        db.deleteContact(id)
+        refreshAllFlows()
+    }
+
+    fun clearHistory() {
+        db.clearCallHistory()
+        refreshHistoryFlow()
+    }
+
+    fun refreshAllFlows() {
+        refreshAccountsFlow()
+        refreshHistoryFlow()
+        refreshMessagesFlow()
+        _contacts.value = db.listContacts()
+    }
+
+    private fun refreshAccountsFlow() {
+        _accounts.value = db.listAccounts().map { a ->
+            val st = regStatusMap[a.id]
+            a.copy(regState = st?.first ?: "none", regMessage = st?.second ?: "")
+        }
+    }
+
+    private fun refreshHistoryFlow() {
+        _history.value = db.listCallHistory()
+    }
+
+    private fun refreshMessagesFlow() {
+        _conversations.value = db.listConversations()
+        _unreadCount.value = db.totalUnread()
+    }
+
+    private fun notifyServiceStatus() {
+        val accs = _accounts.value
+        val okCnt = accs.count { it.regState == "ok" }
+        val status = buildString {
+            if (accs.isNotEmpty()) {
+                append("SIP: $okCnt/${accs.size} онлайн • ")
+            }
+            append("IP: ${_localDirectUri.value}")
+        }
+        onStatusChanged?.invoke(status)
+    }
+
+    fun shutdown() {
+        core?.let {
+            it.removeListener(listener)
+            it.stop()
+        }
+        core = null
+    }
+}

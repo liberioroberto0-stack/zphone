@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.ZPhone" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#12151C</item>
+        <item name="android:navigationBarColor">#12151C</item>
+    </style>
+</resources>

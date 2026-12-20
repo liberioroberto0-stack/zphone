@@ -1,0 +1,1023 @@
+package org.zphone.android.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.view.TextureView
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Backspace
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VideocamOff
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
+import org.zphone.android.data.ActiveCallUi
+import org.zphone.android.data.Contact
+import org.zphone.android.data.SipAccount
+import org.zphone.android.data.formatDuration
+import org.zphone.android.data.normalizeSipUri
+import org.zphone.android.sip.SipCoreManager
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val DIALPAD = listOf(
+    listOf("1" to "", "2" to "ABC", "3" to "DEF"),
+    listOf("4" to "GHI", "5" to "JKL", "6" to "MNO"),
+    listOf("7" to "PQRS", "8" to "TUV", "9" to "WXYZ"),
+    listOf("*" to "", "0" to "+", "#" to "")
+)
+
+@Composable
+fun IncomingCallBanner(
+    call: ActiveCallUi,
+    onAcceptAudio: () -> Unit,
+    onAcceptVideo: () -> Unit,
+    onDecline: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(8.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF1B4332))
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                text = if (call.remoteVideo) "Входящий видеозвонок" else "Входящий звонок",
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+            Text(text = "${call.remoteName} (${call.remoteUri})", color = Color(0xFFD8F3DC), fontSize = 13.sp)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onAcceptAudio,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF26A269))
+                ) { Text("Ответить") }
+                Button(onClick = onAcceptVideo) { Text("Видео") }
+                Button(
+                    onClick = onDecline,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE01B24))
+                ) { Text("Отклонить") }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 1. DIALER SCREEN (with Direct IP address badge & sleek circular keypad)
+// ============================================================================
+@Composable
+fun DialerScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val accounts by mgr.accounts.collectAsState()
+    val localDirect by mgr.localDirectUri.collectAsState()
+    var target by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        mgr.refreshLocalDirectUri()
+    }
+
+    val defAcc = accounts.firstOrNull { it.isDefault } ?: accounts.firstOrNull()
+    val statusColor = when (defAcc?.regState) {
+        "ok" -> Color(0xFF2EC27E)
+        "progress" -> Color(0xFFE5A50A)
+        "failed" -> Color(0xFFE01B24)
+        else -> Color(0xFF77767B)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Account & Direct-IP status card
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(statusColor)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = defAcc?.let { "${it.displayName.ifBlank { it.aor }} (${it.regState})" }
+                            ?: "Без SIP-сервера (прямые звонки по IP)",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Прямой IP: $localDirect",
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = Color(0xFF9AA4B2)
+                    )
+                    IconButton(
+                        onClick = {
+                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("SIP URI", localDirect))
+                            Toast.makeText(ctx, "Скопировано: $localDirect", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Копировать", modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        // Target input
+        OutlinedTextField(
+            value = target,
+            onValueChange = { target = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            placeholder = { Text("Номер, sip:user@domain или 192.168.1.50") },
+            trailingIcon = {
+                if (target.isNotEmpty()) {
+                    IconButton(onClick = { target = target.dropLast(1) }) {
+                        Icon(Icons.Default.Backspace, contentDescription = "Стереть")
+                    }
+                }
+            },
+            shape = RoundedCornerShape(16.dp)
+        )
+
+        Spacer(Modifier.height(18.dp))
+
+        // Circular 4x3 keypad
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            for (row in DIALPAD) {
+                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    for ((digit, letters) in row) {
+                        Surface(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(CircleShape)
+                                .clickable { target += digit },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(digit, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                if (letters.isNotEmpty()) {
+                                    Text(letters, fontSize = 10.sp, color = Color(0xFF9AA4B2))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(22.dp))
+
+        // Call action dock
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(22.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilledIconButton(
+                onClick = {
+                    if (target.isNotBlank()) onOpenChat(target.trim())
+                },
+                modifier = Modifier.size(54.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                )
+            ) {
+                Icon(Icons.Default.Chat, contentDescription = "SIP сообщение")
+            }
+
+            FilledIconButton(
+                onClick = {
+                    if (target.isNotBlank()) mgr.makeCall(target.trim(), withVideo = false)
+                },
+                modifier = Modifier.size(68.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = Color(0xFF26A269),
+                    contentColor = Color.White
+                )
+            ) {
+                Icon(Icons.Default.Call, contentDescription = "Позвонить", modifier = Modifier.size(30.dp))
+            }
+
+            FilledIconButton(
+                onClick = {
+                    if (target.isNotBlank()) mgr.makeCall(target.trim(), withVideo = true)
+                },
+                modifier = Modifier.size(54.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = Color(0xFF1C71D8),
+                    contentColor = Color.White
+                )
+            ) {
+                Icon(Icons.Default.Videocam, contentDescription = "Видеозвонок")
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 2. ACTIVE CALL SCREEN (Video + PiP + ZRTP SAS + Controls)
+// ============================================================================
+@Composable
+fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
+    var showDtmf by remember { mutableStateOf(false) }
+    var showTransfer by remember { mutableStateOf(false) }
+    var elapsed by remember(call.callId) { mutableIntStateOf(call.durationSec) }
+
+    LaunchedEffect(call.callId, call.state) {
+        while (call.state == "StreamsRunning" || call.state == "Connected") {
+            delay(1000)
+            elapsed += 1
+        }
+    }
+
+    var remoteTex by remember { mutableStateOf<TextureView?>(null) }
+    var previewTex by remember { mutableStateOf<TextureView?>(null) }
+
+    DisposableEffect(remoteTex, previewTex) {
+        if (remoteTex != null || previewTex != null) {
+            mgr.attachVideoViews(remoteTex, previewTex)
+        }
+        onDispose {
+            mgr.attachVideoViews(null, null)
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0E1015))
+    ) {
+        if (call.hasVideo || call.remoteVideo) {
+            AndroidView(
+                factory = { ctx -> TextureView(ctx).also { remoteTex = it } },
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 130.dp)
+                    .size(110.dp, 150.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.Black)
+            ) {
+                AndroidView(
+                    factory = { ctx -> TextureView(ctx).also { previewTex = it } },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(call.remoteName, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Spacer(Modifier.height(6.dp))
+                Text(call.remoteUri, fontSize = 14.sp, color = Color(0xFF9AA4B2))
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "${call.state} • ${formatDuration(maxOf(elapsed, call.durationSec))}",
+                    fontSize = 15.sp,
+                    color = Color(0xFFD0D7E2)
+                )
+            }
+        }
+
+        // Top ZRTP SAS Card
+        Card(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(12.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = when {
+                    call.encryptionMode == "ZRTP" && call.sasVerified -> Color(0xDD1B5E3C)
+                    call.encryptionMode == "ZRTP" -> Color(0xDD6D4C00)
+                    call.encrypted -> Color(0xDD1B5E3C)
+                    else -> Color(0xCC22262F)
+                }
+            )
+        ) {
+            Row(
+                modifier = Modifier.padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White)
+                Spacer(Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = when {
+                            call.encryptionMode == "ZRTP" && call.sasVerified -> "ZRTP подтверждён"
+                            call.encryptionMode == "ZRTP" -> "ZRTP — сверьте SAS"
+                            call.encrypted -> "Шифрование: ${call.encryptionMode}"
+                            else -> "Без шифрования"
+                        },
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    if (call.sasToken.isNotBlank()) {
+                        Text(
+                            text = "SAS: ${call.sasToken}",
+                            color = Color.White,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 16.sp
+                        )
+                    }
+                }
+                if (call.encryptionMode == "ZRTP" && call.sasToken.isNotBlank()) {
+                    TextButton(onClick = { mgr.setZrtpVerified(!call.sasVerified) }) {
+                        Text(if (call.sasVerified) "Сбросить" else "Подтвердить", color = Color.White)
+                    }
+                }
+            }
+        }
+
+        // Bottom controls
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(Color(0xCC12151C))
+                .padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (showDtmf) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    listOf('1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#').forEach { ch ->
+                        TextButton(onClick = { mgr.sendDtmf(ch) }) {
+                            Text(ch.toString(), color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { mgr.toggleMute() }) {
+                    Icon(
+                        if (call.isMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                        contentDescription = "Микрофон",
+                        tint = if (call.isMuted) Color(0xFFFF6B6B) else Color.White
+                    )
+                }
+                IconButton(onClick = { mgr.toggleSpeaker() }) {
+                    Icon(
+                        Icons.Default.VolumeUp,
+                        contentDescription = "Громкая связь",
+                        tint = if (call.isSpeaker) Color(0xFF3584E4) else Color.White
+                    )
+                }
+                IconButton(onClick = { mgr.toggleVideo() }) {
+                    Icon(
+                        if (call.hasVideo) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                        contentDescription = "Видео",
+                        tint = if (call.hasVideo) Color(0xFF2EC27E) else Color.White
+                    )
+                }
+                if (call.hasVideo) {
+                    IconButton(onClick = { mgr.switchCamera() }) {
+                        Icon(Icons.Default.Cameraswitch, contentDescription = "Сменить камеру", tint = Color.White)
+                    }
+                }
+                IconButton(onClick = { mgr.toggleHold() }) {
+                    Icon(
+                        if (call.isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                        contentDescription = "Удержание",
+                        tint = if (call.isPaused) Color(0xFFF5C211) else Color.White
+                    )
+                }
+                IconButton(onClick = { showDtmf = !showDtmf }) {
+                    Icon(Icons.Default.Dialpad, contentDescription = "DTMF", tint = Color.White)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = { showTransfer = true }) { Text("Перевод") }
+                FilledIconButton(
+                    onClick = { mgr.hangupCurrent() },
+                    modifier = Modifier.size(62.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = Color(0xFFE01B24),
+                        contentColor = Color.White
+                    )
+                ) {
+                    Icon(Icons.Default.CallEnd, contentDescription = "Завершить", modifier = Modifier.size(28.dp))
+                }
+            }
+        }
+    }
+
+    if (showTransfer) {
+        var xferTarget by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showTransfer = false },
+            title = { Text("Перевод звонка") },
+            text = {
+                OutlinedTextField(
+                    value = xferTarget,
+                    onValueChange = { xferTarget = it },
+                    placeholder = { Text("sip:user@domain или 102") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (xferTarget.isNotBlank()) mgr.blindTransfer(xferTarget.trim())
+                    showTransfer = false
+                }) { Text("Перевести") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTransfer = false }) { Text("Отмена") }
+            }
+        )
+    }
+}
+
+// ============================================================================
+// 3. SIP MESSAGE CHAT SCREEN
+// ============================================================================
+@Composable
+fun ChatScreen(mgr: SipCoreManager, initialPeer: String?, onClearInitial: () -> Unit) {
+    val conversations by mgr.conversations.collectAsState()
+    var activePeer by remember { mutableStateOf<String?>(null) }
+    var showNewDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialPeer) {
+        if (!initialPeer.isNullOrBlank()) {
+            val defDom = mgr.accounts.value.firstOrNull { it.isDefault }?.domain ?: ""
+            val norm = normalizeSipUri(initialPeer, defDom)
+            activePeer = norm
+            mgr.markRead(norm)
+            onClearInitial()
+        }
+    }
+
+    if (activePeer != null) {
+        val peer = activePeer!!
+        var draft by remember { mutableStateOf("") }
+        val msgs = remember(conversations, peer) { mgr.db.getMessages(peer) }
+        val fmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+
+        Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                TextButton(onClick = { activePeer = null }) { Text("← Назад") }
+                Text(mgr.db.resolveName(peer), fontWeight = FontWeight.Bold)
+                IconButton(onClick = { mgr.makeCall(peer, false) }) {
+                    Icon(Icons.Default.Call, contentDescription = "Позвонить")
+                }
+            }
+            HorizontalDivider()
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(msgs) { m ->
+                    val isOut = m.direction == "out"
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (isOut) Arrangement.End else Arrangement.Start
+                    ) {
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isOut) Color(0xFF1C71D8) else MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(m.body, color = Color.White)
+                                Text(
+                                    fmt.format(Date(m.timestamp * 1000L)),
+                                    fontSize = 10.sp,
+                                    color = Color(0xCCD0D7E2),
+                                    textAlign = TextAlign.End
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("SIP MESSAGE...") },
+                    singleLine = true
+                )
+                Spacer(Modifier.width(6.dp))
+                IconButton(onClick = {
+                    if (draft.isNotBlank()) {
+                        mgr.sendSipMessage(peer, draft)
+                        draft = ""
+                    }
+                }) {
+                    Icon(Icons.Default.Send, contentDescription = "Отправить")
+                }
+            }
+        }
+        return
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("SIP Сообщения", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Button(onClick = { showNewDialog = true }) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(4.dp))
+                Text("Новый чат")
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(conversations) { c ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            activePeer = c.peerUri
+                            mgr.markRead(c.peerUri)
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(c.peerName, fontWeight = FontWeight.Bold)
+                            Text(c.lastBody, fontSize = 13.sp, color = Color(0xFF9AA4B2), maxLines = 1)
+                        }
+                        if (c.unreadCount > 0) {
+                            Text(
+                                "${c.unreadCount}",
+                                color = Color.White,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF3584E4))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showNewDialog) {
+        var peerInput by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showNewDialog = false },
+            title = { Text("Новый SIP-чат") },
+            text = {
+                OutlinedTextField(
+                    value = peerInput,
+                    onValueChange = { peerInput = it },
+                    placeholder = { Text("sip:alice@domain или 192.168.1.50:5060") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (peerInput.isNotBlank()) {
+                        val defDom = mgr.accounts.value.firstOrNull { it.isDefault }?.domain ?: ""
+                        activePeer = normalizeSipUri(peerInput.trim(), defDom)
+                    }
+                    showNewDialog = false
+                }) { Text("Открыть") }
+            },
+            dismissButton = { TextButton(onClick = { showNewDialog = false }) { Text("Отмена") } }
+        )
+    }
+}
+
+// ============================================================================
+// 4. CALL HISTORY SCREEN
+// ============================================================================
+@Composable
+fun HistoryScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
+    val history by mgr.history.collectAsState()
+    val fmt = remember { SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()) }
+
+    Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("История звонков", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            TextButton(onClick = { mgr.clearHistory() }) { Text("Очистить") }
+        }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(history) { r ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            val arrow = if (r.direction == "incoming") "↙" else "↗"
+                            Text("$arrow ${r.remoteName}", fontWeight = FontWeight.Bold)
+                            val enc = if (r.encryption != "None") " • ${r.encryption}${if (r.zrtpVerified) " ✓" else ""}" else ""
+                            Text(
+                                "${fmt.format(Date(r.startedAt * 1000L))} • ${formatDuration(r.durationSec)}$enc",
+                                fontSize = 12.sp,
+                                color = if (r.status == "missed") Color(0xFFFF6B6B) else Color(0xFF9AA4B2)
+                            )
+                        }
+                        IconButton(onClick = { mgr.makeCall(r.remoteUri, false) }) {
+                            Icon(Icons.Default.Call, contentDescription = "Позвонить")
+                        }
+                        IconButton(onClick = { mgr.makeCall(r.remoteUri, true) }) {
+                            Icon(Icons.Default.Videocam, contentDescription = "Видео")
+                        }
+                        IconButton(onClick = { onOpenChat(r.remoteUri) }) {
+                            Icon(Icons.Default.Chat, contentDescription = "Чат")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 5. CONTACTS SCREEN
+// ============================================================================
+@Composable
+fun ContactsScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
+    val contacts by mgr.contacts.collectAsState()
+    var showAdd by remember { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Контакты", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Button(onClick = { showAdd = true }) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(4.dp))
+                Text("Добавить")
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(contacts) { c ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(c.name, fontWeight = FontWeight.Bold)
+                            Text(c.sipUri, fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                        }
+                        IconButton(onClick = { mgr.makeCall(c.sipUri, false) }) {
+                            Icon(Icons.Default.Call, contentDescription = "Позвонить")
+                        }
+                        IconButton(onClick = { mgr.makeCall(c.sipUri, true) }) {
+                            Icon(Icons.Default.Videocam, contentDescription = "Видео")
+                        }
+                        IconButton(onClick = { onOpenChat(c.sipUri) }) {
+                            Icon(Icons.Default.Chat, contentDescription = "Чат")
+                        }
+                        IconButton(onClick = { mgr.deleteContact(c.id) }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Удалить")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAdd) {
+        var name by remember { mutableStateOf("") }
+        var uri by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAdd = false },
+            title = { Text("Новый контакт") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Имя") }, singleLine = true)
+                    OutlinedTextField(
+                        value = uri,
+                        onValueChange = { uri = it },
+                        label = { Text("SIP URI или IP:порт") },
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (name.isNotBlank() && uri.isNotBlank()) {
+                        mgr.saveContact(Contact(name = name, sipUri = uri))
+                        showAdd = false
+                    }
+                }) { Text("Сохранить") }
+            },
+            dismissButton = { TextButton(onClick = { showAdd = false }) { Text("Отмена") } }
+        )
+    }
+}
+
+// ============================================================================
+// 6. SETTINGS SCREEN (SIP Accounts + Direct IP Port + ZRTP + Codecs)
+// ============================================================================
+@Composable
+fun SettingsScreen(mgr: SipCoreManager) {
+    val accounts by mgr.accounts.collectAsState()
+    val localDirect by mgr.localDirectUri.collectAsState()
+    var showAddAcc by remember { mutableStateOf(false) }
+    var localPortText by remember { mutableStateOf(mgr.getLocalSipPort().toString()) }
+    var mandatoryEnc by remember { mutableStateOf(mgr.db.getSetting("mandatory_encryption", "0") == "1") }
+    var audioCodecs by remember { mutableStateOf(mgr.getCodecs(false)) }
+    var videoCodecs by remember { mutableStateOf(mgr.getCodecs(true)) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Настройки ZPhone", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+
+        // Direct IP section
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Прямые звонки по IP (P2P)", fontWeight = FontWeight.Bold)
+                Text("Ваш адрес для входящих: $localDirect", fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = localPortText,
+                        onValueChange = { localPortText = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Локальный SIP-порт (0 = авто)") },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true
+                    )
+                    Button(onClick = {
+                        mgr.setLocalSipPort(localPortText.toIntOrNull() ?: 5060)
+                    }) { Text("Применить") }
+                }
+            }
+        }
+
+        // SIP accounts section
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("SIP-аккаунты", fontWeight = FontWeight.Bold)
+                    Button(onClick = { showAddAcc = true }) { Text("+ Аккаунт") }
+                }
+                if (accounts.isEmpty()) {
+                    Text("Аккаунты не добавлены (работают прямые звонки по IP).", fontSize = 13.sp, color = Color(0xFF9AA4B2))
+                } else {
+                    accounts.forEach { acc ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                val portStr = if (acc.port > 0) ":${acc.port}" else " (SRV)"
+                                Text("${acc.displayName.ifBlank { acc.username }} — ${acc.aor}", fontWeight = FontWeight.Medium)
+                                Text("${acc.transportLabel}$portStr • ${acc.regState}", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                            }
+                            IconButton(onClick = { mgr.deleteAccount(acc.id) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Удалить")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ZRTP security
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Обязательное ZRTP-шифрование", fontWeight = FontWeight.Bold)
+                    Text("Отклонять незашифрованные звонки", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                }
+                Switch(
+                    checked = mandatoryEnc,
+                    onCheckedChange = {
+                        mandatoryEnc = it
+                        mgr.setDefaultEncryption(2, it)
+                    }
+                )
+            }
+        }
+
+        // Codecs
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Text("Аудиокодеки", fontWeight = FontWeight.Bold)
+                audioCodecs.forEach { c ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = c.enabled,
+                            onCheckedChange = { checked ->
+                                mgr.setCodecEnabled(c, checked)
+                                audioCodecs = mgr.getCodecs(false)
+                            }
+                        )
+                        Text("${c.mime.uppercase()} • ${c.clockRate} Гц • ${c.channels} кан.")
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("Видеокодеки", fontWeight = FontWeight.Bold)
+                videoCodecs.forEach { c ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = c.enabled,
+                            onCheckedChange = { checked ->
+                                mgr.setCodecEnabled(c, checked)
+                                videoCodecs = mgr.getCodecs(true)
+                            }
+                        )
+                        Text("${c.mime.uppercase()} • ${c.clockRate} Гц")
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddAcc) {
+        var disp by remember { mutableStateOf("") }
+        var user by remember { mutableStateOf("") }
+        var pass by remember { mutableStateOf("") }
+        var domain by remember { mutableStateOf("") }
+        var port by remember { mutableStateOf("0") }
+        var transport by remember { mutableIntStateOf(2) } // 2=TLS, 1=TCP, 0=UDP
+
+        AlertDialog(
+            onDismissRequest = { showAddAcc = false },
+            title = { Text("Новый SIP-аккаунт") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(value = disp, onValueChange = { disp = it }, label = { Text("Имя") }, singleLine = true)
+                    OutlinedTextField(value = user, onValueChange = { user = it }, label = { Text("SIP пользователь") }, singleLine = true)
+                    OutlinedTextField(value = pass, onValueChange = { pass = it }, label = { Text("Пароль") }, singleLine = true)
+                    OutlinedTextField(value = domain, onValueChange = { domain = it }, label = { Text("SIP-домен / сервер") }, singleLine = true)
+                    OutlinedTextField(
+                        value = port,
+                        onValueChange = { port = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Порт (0 = DNS SRV)") },
+                        singleLine = true
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(2 to "TLS", 1 to "TCP", 0 to "UDP").forEach { (code, label) ->
+                            if (transport == code) {
+                                Button(onClick = { transport = code }) { Text(label) }
+                            } else {
+                                OutlinedButton(onClick = { transport = code }) { Text(label) }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (user.isNotBlank() && domain.isNotBlank()) {
+                        mgr.saveAccount(
+                            SipAccount(
+                                displayName = disp.trim(),
+                                username = user.trim(),
+                                password = pass,
+                                domain = domain.trim(),
+                                port = port.toIntOrNull() ?: 0,
+                                transport = transport,
+                                encryption = 2,
+                                isDefault = true
+                            )
+                        )
+                        showAddAcc = false
+                    }
+                }) { Text("Сохранить") }
+            },
+            dismissButton = { TextButton(onClick = { showAddAcc = false }) { Text("Отмена") } }
+        )
+    }
+}

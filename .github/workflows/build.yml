@@ -74,10 +74,42 @@ jobs:
             dist/ZPhone-*-win64-portable.zip
             dist/ZPhone-*-win64-setup.exe
 
+  build-android-apk:
+    name: Android (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+
+      - name: Build Android APK
+        working-directory: android
+        run: |
+          gradle assembleRelease --no-daemon
+          mkdir -p ../dist
+          VER=$(grep -oP '(?<=versionName = ")[^"]+' app/build.gradle.kts)
+          cp app/build/outputs/apk/release/app-release.apk "../dist/ZPhone-${VER}-android.apk"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zphone-android-apk
+          path: dist/ZPhone-*-android.apk
+
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [ build-linux-deb, build-windows ]
+    needs: [ build-linux-deb, build-windows, build-android-apk ]
     runs-on: ubuntu-latest
     steps:
       - name: Download all build artifacts

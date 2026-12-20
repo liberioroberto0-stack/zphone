@@ -13,3 +13,7 @@ engine/build/
 *.db
 *.db-wal
 *.db-shm
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
