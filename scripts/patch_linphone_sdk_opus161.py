@@ -53,7 +53,9 @@ def patch_external_dependencies_cmake(sdk_dir: Path) -> None:
 
     anchor = 'add_subdirectory("external/opus")'
     replacement = (
-        'set(OPUS_DRED ON)\n'
+        'set(OPUS_FIXED_POINT OFF)\n'
+        '\t\tset(OPUS_ENABLE_FLOAT_API ON)\n'
+        '\t\tset(OPUS_DRED ON)\n'
         '\t\tset(OPUS_DEEP_PLC ON)\n'
         '\t\tset(OPUS_BUILD_TESTING OFF)\n'
         '\t\tset(OPUS_BUILD_PROGRAMS OFF)\n'
@@ -63,7 +65,7 @@ def patch_external_dependencies_cmake(sdk_dir: Path) -> None:
     )
     txt = replace_once(txt, anchor, replacement, "ExternalDependencies.cmake add_opus")
     cmake_file.write_text(txt, encoding="utf-8")
-    print(f"[OK] Patched {cmake_file} with OPUS_DRED=ON, OPUS_DEEP_PLC=ON")
+    print(f"[OK] Patched {cmake_file} with OPUS_FIXED_POINT=OFF, OPUS_DRED=ON, OPUS_DEEP_PLC=ON")
 
 
 def patch_msopus_c(msopus_path: Path) -> None:
