@@ -206,7 +206,7 @@ class SipCoreManager(private val appContext: Context) {
         c.zrtpSecretsFile = File(appContext.filesDir, "zrtp_secrets.db").absolutePath
         val enc = db.getSetting("default_encryption", "2").toIntOrNull() ?: 2
         val mand = db.getSetting("mandatory_encryption", "0") == "1"
-        c.mediaEncryption = intToMediaEncryption(enc)
+        c.setMediaEncryption(intToMediaEncryption(enc))
         c.isMediaEncryptionMandatory = mand
 
         // Video capture & display enabled; accept incoming video, don't force on audio calls
@@ -246,7 +246,7 @@ class SipCoreManager(private val appContext: Context) {
         tr.udpPort = p
         tr.tcpPort = p
         tr.tlsPort = -1
-        c.transports = tr
+        c.setTransports(tr)
     }
 
     fun refreshLocalDirectUri(): String {
@@ -299,26 +299,28 @@ class SipCoreManager(private val appContext: Context) {
             c.addAuthInfo(auth)
 
             val identity = Factory.instance().createAddress("sip:${acc.username}@${acc.domain}") ?: continue
-            if (acc.displayName.isNotBlank()) identity.displayName = acc.displayName
+            if (acc.displayName.isNotBlank()) identity.setDisplayName(acc.displayName)
 
             val server = Factory.instance().createAddress("sip:${acc.domain}") ?: continue
-            if (acc.port > 0) server.port = acc.port
-            server.transport = when (acc.transport) {
-                0 -> TransportType.Udp
-                1 -> TransportType.Tcp
-                else -> TransportType.Tls
-            }
+            if (acc.port > 0) server.setPort(acc.port)
+            server.setTransport(
+                when (acc.transport) {
+                    0 -> TransportType.Udp
+                    1 -> TransportType.Tcp
+                    else -> TransportType.Tls
+                }
+            )
 
             val params = c.createAccountParams()
-            params.identityAddress = identity
-            params.serverAddress = server
+            params.setIdentityAddress(identity)
+            params.setServerAddress(server)
             params.isRegisterEnabled = true
             params.expires = acc.expires.coerceAtLeast(60)
 
             if (acc.outboundProxy.isNotBlank()) {
                 val route = Factory.instance().createAddress(acc.outboundProxy)
                 if (route != null) {
-                    params.routesAddresses = arrayOf(route)
+                    params.setRoutesAddresses(arrayOf(route))
                     params.isOutboundProxyEnabled = true
                 }
             }
@@ -447,7 +449,7 @@ class SipCoreManager(private val appContext: Context) {
         if (devices.size < 2) return
         val cur = c.videoDevice
         val next = devices.firstOrNull { it != cur } ?: return
-        c.videoDevice = next
+        c.setVideoDevice(next)
     }
 
     fun sendDtmf(digit: Char) {
@@ -572,7 +574,7 @@ class SipCoreManager(private val appContext: Context) {
     fun setDefaultEncryption(enc: Int, mandatory: Boolean) {
         db.setSetting("default_encryption", enc.toString())
         db.setSetting("mandatory_encryption", if (mandatory) "1" else "0")
-        core?.mediaEncryption = intToMediaEncryption(enc)
+        core?.setMediaEncryption(intToMediaEncryption(enc))
         core?.isMediaEncryptionMandatory = mandatory
     }
 
