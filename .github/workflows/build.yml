@@ -7,12 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       use_opus_161:
-        description: "Build special Android APK with custom libopus 1.6.1 + DRED SDK"
+        description: "Build Android APK with custom libopus 1.6.1 + DRED SDK (enabled by default)"
         required: false
         type: boolean
-        default: false
+        default: true
       call_limit_sec:
-        description: "Optional call time limit in seconds (0 = unlimited, 45 = default for opus161)"
+        description: "Optional call time limit in seconds for Opus (0 = unlimited, 45 = default)"
         required: false
         type: string
         default: ""
@@ -23,7 +23,6 @@ permissions:
 jobs:
   build-linux-deb:
     name: Linux Ubuntu 24.04 (.deb)
-    if: ${{ !contains(github.ref, '-opus161') && inputs.use_opus_161 != true }}
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -62,7 +61,6 @@ jobs:
 
   build-windows:
     name: Windows x64 (Setup.exe + Portable ZIP)
-    if: ${{ !contains(github.ref, '-opus161') && inputs.use_opus_161 != true }}
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -113,8 +111,8 @@ jobs:
         with:
           gradle-version: 8.10.2
 
-      - name: Download custom Android SDK (libopus 1.6.1 + DRED) for special builds
-        if: ${{ inputs.use_opus_161 == true || contains(github.ref, '-opus161') }}
+      - name: Download custom Android SDK (libopus 1.6.1 + DRED)
+        if: ${{ inputs.use_opus_161 != false }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -129,10 +127,8 @@ jobs:
         working-directory: android
         run: |
           EXTRA_ARGS=""
-          SUFFIX=""
           if [ -f "app/libs/linphone-sdk-android-opus161.aar" ]; then
             EXTRA_ARGS="-PuseOpus161=true"
-            SUFFIX="-opus161"
           fi
           LIMIT_IN="${{ inputs.call_limit_sec }}"
           if [ -n "$LIMIT_IN" ]; then
@@ -141,7 +137,7 @@ jobs:
           gradle assembleRelease $EXTRA_ARGS --no-daemon
           mkdir -p ../dist
           VER=$(grep -oP '(?<=versionName = ")[^"]+' app/build.gradle.kts)
-          cp app/build/outputs/apk/release/app-release.apk "../dist/ZPhone-${VER}${SUFFIX}-android.apk"
+          cp app/build/outputs/apk/release/app-release.apk "../dist/ZPhone-${VER}-android.apk"
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
