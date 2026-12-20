@@ -67,6 +67,7 @@ jobs:
           mkdir -p linphone-sdk/build sdk-out
           cd linphone-sdk/build
           cmake .. \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG" \
             -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" \
@@ -140,6 +141,7 @@ jobs:
           $env:PATH = "C:\Program Files\NASM;C:\ProgramData\chocolatey\bin;$env:PATH"
           New-Item -ItemType Directory -Force -Path linphone-sdk/build, sdk-out | Out-Null
           cmake -S linphone-sdk -B linphone-sdk/build -A x64 `
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 `
             -DCMAKE_INSTALL_PREFIX="$PWD/sdk-out" `
             -DENABLE_OPUS=ON `
             -DENABLE_AV1=OFF `
