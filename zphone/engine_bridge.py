@@ -381,6 +381,7 @@ class NativeEngine:
             ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_int, ctypes.c_int
         ]
         L.zphone_engine_set_codec_enabled.restype = ctypes.c_int
+        L.zphone_engine_set_audio_ptime.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
 
         L.zphone_engine_free_string.argtypes = [ctypes.c_void_p]
 
@@ -627,6 +628,9 @@ class NativeEngine:
                 1 if enabled else 0,
             )
         )
+
+    def set_audio_ptime(self, upload_ptime: int, download_ptime: int) -> None:
+        self.lib.zphone_engine_set_audio_ptime(self._handle, int(upload_ptime), int(download_ptime))
 
     def poll_video_frame(self, stream_kind: int) -> Optional[Tuple[bytes, int, int, int]]:
         buf = self._frame_bufs[stream_kind]
@@ -962,6 +966,9 @@ class DemoEngine:
                 return 0
         return -1
 
+    def set_audio_ptime(self, upload_ptime: int, download_ptime: int) -> None:
+        pass
+
     def poll_video_frame(self, stream_kind: int) -> Optional[Tuple[bytes, int, int, int]]:
         has_video_call = any(
             c["state"] == "streams_running" and c["video"] for c in self._calls.values()
@@ -1067,6 +1074,7 @@ class PhoneController:
         self.sync_all_accounts()
         self.apply_saved_devices()
         self.apply_saved_codecs()
+        self.apply_saved_ptime()
 
         if self._iterate_source_id is None:
             self._iterate_source_id = _schedule_repeat(20, self._on_iterate_tick)
@@ -1180,6 +1188,23 @@ class PhoneController:
                     self.engine.set_codec_enabled(
                         is_video, c.mime, c.clock_rate, c.channels, bool(prefs[c.key])
                     )
+
+    def apply_saved_ptime(self) -> None:
+        up = int(self.storage.get_setting("audio_upload_ptime", "0") or "0")
+        down = int(self.storage.get_setting("audio_download_ptime", "0") or "0")
+        self.engine.set_audio_ptime(up, down)
+
+    def get_audio_ptime(self) -> Tuple[int, int]:
+        up = int(self.storage.get_setting("audio_upload_ptime", "0") or "0")
+        down = int(self.storage.get_setting("audio_download_ptime", "0") or "0")
+        return (up, down)
+
+    def set_audio_ptime(self, upload_ptime: int, download_ptime: int) -> None:
+        up = max(0, int(upload_ptime))
+        down = max(0, int(download_ptime))
+        self.storage.set_setting("audio_upload_ptime", str(up))
+        self.storage.set_setting("audio_download_ptime", str(down))
+        self.engine.set_audio_ptime(up, down)
 
     # Call actions
     def make_call(self, target: str, with_video: bool = False, account_id: Optional[int] = None) -> int:

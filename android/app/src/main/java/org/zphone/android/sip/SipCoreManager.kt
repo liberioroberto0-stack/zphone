@@ -225,6 +225,7 @@ class SipCoreManager(private val appContext: Context) {
 
         syncAllAccounts()
         applySavedCodecs()
+        applySavedPtime()
         refreshAllFlows()
         refreshLocalDirectUri()
         notifyServiceStatus()
@@ -569,6 +570,24 @@ class SipCoreManager(private val appContext: Context) {
                 }
             }
         }
+    }
+
+    fun getUploadPtime(): Int = db.getSetting("audio_upload_ptime", "0").toIntOrNull() ?: 0
+
+    fun getDownloadPtime(): Int = db.getSetting("audio_download_ptime", "0").toIntOrNull() ?: 0
+
+    fun setAudioPtime(uploadPtime: Int, downloadPtime: Int) {
+        val up = uploadPtime.coerceAtLeast(0)
+        val down = downloadPtime.coerceAtLeast(0)
+        db.setSetting("audio_upload_ptime", up.toString())
+        db.setSetting("audio_download_ptime", down.toString())
+        core?.uploadPtime = up
+        core?.downloadPtime = down
+    }
+
+    private fun applySavedPtime() {
+        core?.uploadPtime = getUploadPtime()
+        core?.downloadPtime = getDownloadPtime()
     }
 
     fun setDefaultEncryption(enc: Int, mandatory: Boolean) {

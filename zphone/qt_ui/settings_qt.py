@@ -52,6 +52,16 @@ TRANSPORT_OPTIONS = [
     (TRANSPORT_UDP, "UDP"),
 ]
 
+PTIME_OPTIONS = [
+    (0, "Авто (по умолчанию)"),
+    (10, "10 мс"),
+    (20, "20 мс (стандарт)"),
+    (30, "30 мс"),
+    (40, "40 мс"),
+    (60, "60 мс"),
+    (80, "80 мс"),
+]
+
 REG_STATE_RU = {
     "ok": "Подключён",
     "progress": "Подключение...",
@@ -452,6 +462,25 @@ class SettingsDialogQt(QDialog):
         inner = QWidget()
         lay = QVBoxLayout(inner)
 
+        ptime_form = QFormLayout()
+        cur_up, cur_down = self.controller.get_audio_ptime()
+        self.up_ptime_combo = QComboBox()
+        self.down_ptime_combo = QComboBox()
+        for i, (val, lbl) in enumerate(PTIME_OPTIONS):
+            self.up_ptime_combo.addItem(lbl, val)
+            self.down_ptime_combo.addItem(lbl, val)
+            if val == cur_up:
+                self.up_ptime_combo.setCurrentIndex(i)
+            if val == cur_down:
+                self.down_ptime_combo.setCurrentIndex(i)
+        self.up_ptime_combo.currentIndexChanged.connect(self._on_ptime_changed)
+        self.down_ptime_combo.currentIndexChanged.connect(self._on_ptime_changed)
+        ptime_form.addRow("Исходящий ptime (Upload):", self.up_ptime_combo)
+        ptime_form.addRow("Входящий ptime (Download):", self.down_ptime_combo)
+        lay.addWidget(QLabel("<b>Пакетизация аудио (ptime)</b>"))
+        lay.addLayout(ptime_form)
+        lay.addSpacing(10)
+
         lay.addWidget(QLabel("<b>Аудиокодеки</b>"))
         for codec in self.controller.get_codecs(is_video=False):
             lay.addWidget(self._make_codec_cb(codec))
@@ -477,6 +506,11 @@ class SettingsDialogQt(QDialog):
         cb.setChecked(codec.enabled)
         cb.toggled.connect(lambda val, c=codec: self.controller.set_codec_enabled(c, val))
         return cb
+
+    def _on_ptime_changed(self) -> None:
+        up = int(self.up_ptime_combo.currentData() or 0)
+        down = int(self.down_ptime_combo.currentData() or 0)
+        self.controller.set_audio_ptime(up, down)
 
     # Tab 4: Security & General
     def _build_security_tab(self) -> QWidget:

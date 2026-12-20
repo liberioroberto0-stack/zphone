@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -835,6 +836,8 @@ fun SettingsScreen(mgr: SipCoreManager) {
     var showAddAcc by remember { mutableStateOf(false) }
     var localPortText by remember { mutableStateOf(mgr.getLocalSipPort().toString()) }
     var mandatoryEnc by remember { mutableStateOf(mgr.db.getSetting("mandatory_encryption", "0") == "1") }
+    var uploadPtime by remember { mutableIntStateOf(mgr.getUploadPtime()) }
+    var downloadPtime by remember { mutableIntStateOf(mgr.getDownloadPtime()) }
     var audioCodecs by remember { mutableStateOf(mgr.getCodecs(false)) }
     var videoCodecs by remember { mutableStateOf(mgr.getCodecs(true)) }
 
@@ -921,9 +924,50 @@ fun SettingsScreen(mgr: SipCoreManager) {
             }
         }
 
-        // Codecs
+        // Codecs + ptime
         Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Пакетизация аудио (ptime, мс)", fontWeight = FontWeight.Bold)
+                val ptimeChoices = listOf(0 to "Авто", 10 to "10", 20 to "20", 30 to "30", 40 to "40", 60 to "60")
+                Text("Исходящий (Upload):", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ptimeChoices.forEach { (ms, lbl) ->
+                        if (uploadPtime == ms) {
+                            Button(onClick = {
+                                uploadPtime = ms
+                                mgr.setAudioPtime(uploadPtime, downloadPtime)
+                            }) { Text(lbl, fontSize = 11.sp) }
+                        } else {
+                            OutlinedButton(onClick = {
+                                uploadPtime = ms
+                                mgr.setAudioPtime(uploadPtime, downloadPtime)
+                            }) { Text(lbl, fontSize = 11.sp) }
+                        }
+                    }
+                }
+                Text("Входящий (Download / SDP):", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ptimeChoices.forEach { (ms, lbl) ->
+                        if (downloadPtime == ms) {
+                            Button(onClick = {
+                                downloadPtime = ms
+                                mgr.setAudioPtime(uploadPtime, downloadPtime)
+                            }) { Text(lbl, fontSize = 11.sp) }
+                        } else {
+                            OutlinedButton(onClick = {
+                                downloadPtime = ms
+                                mgr.setAudioPtime(uploadPtime, downloadPtime)
+                            }) { Text(lbl, fontSize = 11.sp) }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
                 Text("Аудиокодеки", fontWeight = FontWeight.Bold)
                 audioCodecs.forEach { c ->
                     Row(

@@ -36,6 +36,16 @@ TRANSPORT_OPTIONS = [
     (TRANSPORT_UDP, "UDP"),
 ]
 
+PTIME_OPTIONS = [
+    (0, "Авто (по умолчанию кодека)"),
+    (10, "10 мс"),
+    (20, "20 мс (стандарт)"),
+    (30, "30 мс"),
+    (40, "40 мс"),
+    (60, "60 мс"),
+    (80, "80 мс"),
+]
+
 REG_STATE_RU = {
     "ok": "Подключён",
     "progress": "Подключение...",
@@ -445,6 +455,32 @@ class SettingsDialog(Adw.PreferencesWindow):
             icon_name="applications-multimedia-symbolic",
         )
 
+        ptime_grp = Adw.PreferencesGroup(
+            title="Пакетизация аудио (ptime)",
+            description="Длительность RTP-пакетов аудио в миллисекундах (0 — автоматически).",
+        )
+        cur_up, cur_down = self.controller.get_audio_ptime()
+        ptime_labels = [lbl for _v, lbl in PTIME_OPTIONS]
+
+        self.up_ptime_row = Adw.ComboRow(
+            title="Исходящий ptime (Upload)",
+            model=Gtk.StringList.new(ptime_labels),
+        )
+        up_idx = next((i for i, (v, _) in enumerate(PTIME_OPTIONS) if v == cur_up), 0)
+        self.up_ptime_row.set_selected(up_idx)
+        self.up_ptime_row.connect("notify::selected", self._on_ptime_changed)
+        ptime_grp.add(self.up_ptime_row)
+
+        self.down_ptime_row = Adw.ComboRow(
+            title="Входящий ptime (Download / SDP)",
+            model=Gtk.StringList.new(ptime_labels),
+        )
+        down_idx = next((i for i, (v, _) in enumerate(PTIME_OPTIONS) if v == cur_down), 0)
+        self.down_ptime_row.set_selected(down_idx)
+        self.down_ptime_row.connect("notify::selected", self._on_ptime_changed)
+        ptime_grp.add(self.down_ptime_row)
+        page.add(ptime_grp)
+
         audio_grp = Adw.PreferencesGroup(
             title="Аудиокодеки",
             description="Включите или отключите аудиокодеки, используемые при согласовании SIP/SDP.",
@@ -490,6 +526,11 @@ class SettingsDialog(Adw.PreferencesWindow):
             lambda r, _p, c=codec: self.controller.set_codec_enabled(c, r.get_active()),
         )
         return row
+
+    def _on_ptime_changed(self, *_args) -> None:
+        up = PTIME_OPTIONS[self.up_ptime_row.get_selected()][0]
+        down = PTIME_OPTIONS[self.down_ptime_row.get_selected()][0]
+        self.controller.set_audio_ptime(up, down)
 
     # =========================================================================
     # Page 4: Security (ZRTP) & General Preferences

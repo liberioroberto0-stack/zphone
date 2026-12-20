@@ -1538,6 +1538,14 @@ int zphone_engine_set_codec_enabled(
     return found;
 }
 
+void zphone_engine_set_audio_ptime(ZPhoneEngine *engine, int upload_ptime, int download_ptime) {
+    if (!engine || !engine->core) return;
+    if (upload_ptime < 0) upload_ptime = 0;
+    if (download_ptime < 0) download_ptime = 0;
+    linphone_core_set_upload_ptime(engine->core, upload_ptime);
+    linphone_core_set_download_ptime(engine->core, download_ptime);
+}
+
 void zphone_engine_free_string(char *str) {
     free(str);
 }
