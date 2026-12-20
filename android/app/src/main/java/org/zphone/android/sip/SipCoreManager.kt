@@ -94,8 +94,18 @@ class SipCoreManager(private val appContext: Context) {
         return ok
     }
 
+    private fun isCallUsingOpus(call: Call): Boolean {
+        val mime = try {
+            call.currentParams.usedAudioPayloadType?.mimeType
+        } catch (_: Exception) {
+            null
+        }
+        return mime.equals("opus", ignoreCase = true)
+    }
+
     private fun startCallLimitTimerIfNeeded(call: Call, cid: String) {
         if (!LicenseManager.hasCallTimeLimit() || _licenseUnlocked.value) return
+        if (!isCallUsingOpus(call)) return
         if (limitedCallId == cid && limitTimerRunnable != null) return
 
         stopCallLimitTimer()
@@ -113,7 +123,7 @@ class SipCoreManager(private val appContext: Context) {
                 val remSec = ((deadlineMs - System.currentTimeMillis() + 999L) / 1000L).toInt()
                 if (remSec <= 0) {
                     stopCallLimitTimer()
-                    _lastCallStatus.value = "Ограничение разговора ($limitSec сек) — активируйте ZPhone в Настройках"
+                    _lastCallStatus.value = "Ограничение Opus 1.6.1 ($limitSec сек) — активируйте ZPhone в Настройках"
                     try {
                         call.terminate()
                     } catch (_: Exception) {
@@ -171,11 +181,15 @@ class SipCoreManager(private val appContext: Context) {
             message: String
         ) {
             val cid = call.callLog.callId ?: call.hashCode().toString()
-            if (state == Call.State.Connected || state == Call.State.StreamsRunning) {
-                if (!callConnectedAt.containsKey(cid)) {
+            if (state == Call.State.Connected || state == Call.State.StreamsRunning || state == Call.State.UpdatedByRemote) {
+                if (!callConnectedAt.containsKey(cid) && (state == Call.State.Connected || state == Call.State.StreamsRunning)) {
                     callConnectedAt[cid] = System.currentTimeMillis() / 1000L
                 }
-                startCallLimitTimerIfNeeded(call, cid)
+                if (isCallUsingOpus(call)) {
+                    startCallLimitTimerIfNeeded(call, cid)
+                } else if (state == Call.State.StreamsRunning && limitedCallId == cid) {
+                    stopCallLimitTimer()
+                }
             }
 
             val ui = buildCallUi(call, state)

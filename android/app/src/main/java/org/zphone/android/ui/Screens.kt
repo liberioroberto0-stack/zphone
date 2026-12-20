@@ -407,7 +407,7 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                 if (remainingLimitSec != null) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Ограничение разговора: осталось $remainingLimitSec сек",
+                        "Лимит Opus 1.6.1: осталось $remainingLimitSec сек",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFFFD166)
@@ -1328,7 +1328,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         if (licenseUnlocked)
                             "Статус: Активировано (без ограничения длительности)"
                         else
-                            "Статус: Ограничение разговора ${BuildConfig.CALL_LIMIT_SEC} сек",
+                            "Статус: Ограничение ${BuildConfig.CALL_LIMIT_SEC} сек (только для Opus 1.6.1; остальные кодеки без ограничений)",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (licenseUnlocked) Color(0xFF33D17A) else Color(0xFFFFD166)
