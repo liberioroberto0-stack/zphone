@@ -563,17 +563,23 @@ class SettingsDialog(Adw.PreferencesWindow):
         self.opus_dtx_row.connect("notify::active", self._on_opus_changed)
         opus_grp.add(self.opus_dtx_row)
 
+        unlocked_lic = self.controller.is_license_unlocked()
+        if not has_dred:
+            dred_sub = "Доступно в сборке с кастомным SDK libopus 1.6.1"
+        elif unlocked_lic:
+            dred_sub = "Глубокое восстановление потерь (libopus 1.6.1) — активировано"
+        else:
+            from .. import license as _lic
+            dred_sub = (
+                f"Премиум-функция (libopus 1.6.1). Без ключа активации на Opus ограничение {_lic.get_call_limit_seconds()} сек."
+            )
         self.opus_dred_row = Adw.SwitchRow(
-            title="DRED (usedred=1)",
-            subtitle=(
-                "Глубокое восстановление потерь (libopus 1.6.1)"
-                if has_dred
-                else "Доступно в сборке с кастомным SDK libopus 1.6.1"
-            ),
+            title="DRED (usedred=1) • Премиум",
+            subtitle=dred_sub,
             active=opus_s["dred"],
         )
         self.opus_dred_row.set_sensitive(has_dred)
-        self.opus_dred_row.connect("notify::active", self._on_opus_changed)
+        self.opus_dred_row.connect("notify::active", self._on_opus_dred_toggled)
         opus_grp.add(self.opus_dred_row)
 
         self.opus_dred_dur_row = Adw.ComboRow(
@@ -638,6 +644,24 @@ class SettingsDialog(Adw.PreferencesWindow):
         up = int(self.up_ptime_row.get_value())
         down = int(self.down_ptime_row.get_value())
         self.controller.set_audio_ptime(up, down)
+
+    def _on_opus_dred_toggled(self, row: Adw.SwitchRow, _pspec) -> None:
+        self._on_opus_changed()
+        if row.get_active() and self.controller.has_opus_dred() and not self.controller.is_license_unlocked():
+            from .. import license as lic
+            dlg = Adw.MessageDialog(
+                transient_for=self,
+                heading="Премиум-функция Opus DRED",
+                body=(
+                    f"DRED (libopus 1.6.1) — премиум-функция.\n\n"
+                    f"Без ключа активации звонки через Opus с включённым DRED ограничены {lic.get_call_limit_seconds()} секундами.\n\n"
+                    f"Обычный Opus (без DRED) и остальные кодеки работают без ограничений. "
+                    f"Ввести ключ можно во вкладке «О программе» → «Активация ZPhone»."
+                ),
+            )
+            dlg.add_response("ok", "Понятно")
+            dlg.set_default_response("ok")
+            dlg.present()
 
     def _on_opus_changed(self, *_args) -> None:
         bw = OPUS_BW_OPTIONS[self.opus_bw_row.get_selected()][0]

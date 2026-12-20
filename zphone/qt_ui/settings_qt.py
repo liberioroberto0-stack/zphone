@@ -568,14 +568,20 @@ class SettingsDialogQt(QDialog):
         self.opus_dtx_cb.toggled.connect(self._on_opus_changed)
         lay.addWidget(self.opus_dtx_cb)
 
-        self.opus_dred_cb = QCheckBox(
-            "DRED (usedred=1) — глубокое восстановление потерь (libopus 1.6.1)"
-            if has_dred
-            else "DRED (usedred=1) — доступно в сборке с libopus 1.6.1"
-        )
+        unlocked_lic = self.controller.is_license_unlocked()
+        if not has_dred:
+            dred_lbl = "DRED (usedred=1) — доступно в сборке с libopus 1.6.1"
+        elif unlocked_lic:
+            dred_lbl = "DRED (usedred=1) • Премиум — глубокое восстановление потерь (активировано)"
+        else:
+            from .. import license as _lic
+            dred_lbl = (
+                f"DRED (usedred=1) • Премиум (без ключа активации на Opus ограничение {_lic.get_call_limit_seconds()} сек)"
+            )
+        self.opus_dred_cb = QCheckBox(dred_lbl)
         self.opus_dred_cb.setChecked(opus_s["dred"])
         self.opus_dred_cb.setEnabled(has_dred)
-        self.opus_dred_cb.toggled.connect(self._on_opus_changed)
+        self.opus_dred_cb.toggled.connect(self._on_opus_dred_toggled)
         lay.addWidget(self.opus_dred_cb)
         lay.addSpacing(10)
 
@@ -610,6 +616,22 @@ class SettingsDialogQt(QDialog):
             int(self.up_ptime_spin.value()),
             int(self.down_ptime_spin.value()),
         )
+
+    def _on_opus_dred_toggled(self, checked: bool) -> None:
+        self._on_opus_changed()
+        if checked and self.controller.has_opus_dred() and not self.controller.is_license_unlocked():
+            from PySide6.QtWidgets import QMessageBox
+            from .. import license as lic
+            QMessageBox.information(
+                self,
+                "Премиум-функция Opus DRED",
+                (
+                    f"DRED (libopus 1.6.1) — премиум-функция.\n\n"
+                    f"Без ключа активации звонки через Opus с включённым DRED ограничены {lic.get_call_limit_seconds()} секундами.\n\n"
+                    f"Обычный Opus (без DRED) и остальные кодеки работают без ограничений. "
+                    f"Ввести ключ можно во вкладке «О программе» → «Активация ZPhone»."
+                ),
+            )
 
     def _on_opus_changed(self) -> None:
         bw = int(self.opus_bw_combo.currentData() or 0)

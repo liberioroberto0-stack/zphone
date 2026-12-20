@@ -968,6 +968,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
     var opusFec by remember { mutableStateOf(mgr.getOpusFec()) }
     var opusDtx by remember { mutableStateOf(mgr.getOpusDtx()) }
     var opusDred by remember { mutableStateOf(mgr.getOpusDred()) }
+    var showDredPremiumDialog by remember { mutableStateOf(false) }
     var opusDredDurationMs by remember { mutableIntStateOf(mgr.getOpusDredDurationMs()) }
     var opusBitrateKbps by remember { mutableIntStateOf(mgr.getOpusBitrateKbps()) }
     var opusPacketLossPerc by remember { mutableIntStateOf(mgr.getOpusPacketLossPerc()) }
@@ -1285,14 +1286,18 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("DRED (usedred=1)", fontSize = 13.sp)
+                        Text("DRED (usedred=1) • Премиум", fontSize = 13.sp)
                         Text(
-                            if (BuildConfig.OPUS_DRED_SUPPORTED)
-                                "Глубокое восстановление потерь (libopus 1.6.1)"
-                            else
-                                "Доступно только в спецсборке с libopus 1.6.1",
+                            when {
+                                !BuildConfig.OPUS_DRED_SUPPORTED ->
+                                    "Доступно только в сборке с libopus 1.6.1"
+                                licenseUnlocked ->
+                                    "Глубокое восстановление потерь (libopus 1.6.1) — активировано"
+                                else ->
+                                    "Премиум-функция (libopus 1.6.1). Без ключа активации на Opus ограничение ${BuildConfig.CALL_LIMIT_SEC} сек."
+                            },
                             fontSize = 11.sp,
-                            color = Color(0xFF9AA4B2)
+                            color = if (BuildConfig.OPUS_DRED_SUPPORTED && !licenseUnlocked) Color(0xFFFFD166) else Color(0xFF9AA4B2)
                         )
                     }
                     Switch(
@@ -1301,6 +1306,9 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         onCheckedChange = {
                             opusDred = it
                             applyOpusSettings()
+                            if (it && BuildConfig.CALL_LIMIT_SEC > 0 && !licenseUnlocked) {
+                                showDredPremiumDialog = true
+                            }
                         }
                     )
                 }
@@ -1511,6 +1519,25 @@ fun SettingsScreen(mgr: SipCoreManager) {
                 }
             }
         }
+    }
+
+    if (showDredPremiumDialog) {
+        AlertDialog(
+            onDismissRequest = { showDredPremiumDialog = false },
+            title = { Text("Премиум-функция Opus DRED") },
+            text = {
+                Text(
+                    "DRED (libopus 1.6.1) — премиум-функция.\n\n" +
+                        "Без ключа активации звонки через Opus с включённым DRED ограничены ${BuildConfig.CALL_LIMIT_SEC} секундами.\n\n" +
+                        "Обычный Opus (без DRED) и остальные кодеки работают без ограничений. Ввести ключ можно в разделе «Активация ZPhone» ниже."
+                )
+            },
+            confirmButton = {
+                Button(onClick = { showDredPremiumDialog = false }) {
+                    Text("Понятно")
+                }
+            }
+        )
     }
 
     if (showAccountDialog) {
