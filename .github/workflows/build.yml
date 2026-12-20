@@ -111,6 +111,7 @@ jobs:
             Write-Host "Using custom Windows SDK with libopus 1.6.1 + DRED"
           } else {
             Write-Host "Custom Windows SDK not built yet; using default SDK 5.3.110"
+            exit 0
           }
 
       - name: Build Windows engine DLL, Portable ZIP, and Setup.exe
