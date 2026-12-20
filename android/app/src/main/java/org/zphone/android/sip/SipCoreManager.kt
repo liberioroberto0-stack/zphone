@@ -3,6 +3,7 @@ package org.zphone.android.sip
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.system.Os
 import android.view.TextureView
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -753,7 +754,7 @@ class SipCoreManager(private val appContext: Context) {
         core?.downloadPtime = getDownloadPtime()
     }
 
-    // Opus settings: bandwidth (0=Auto, 8000=NB, 16000=WB, 24000=SWB, 48000=FB), FEC, DTX, DRED (libopus 1.6.1)
+    // Opus settings: bandwidth, FEC, DTX, DRED + DRED duration, bitrate, packet loss %, complexity
     fun getOpusBandwidth(): Int = db.getSetting("opus_bandwidth", "0").toIntOrNull() ?: 0
 
     fun getOpusFec(): Boolean = db.getSetting("opus_fec", "1") == "1"
@@ -763,17 +764,37 @@ class SipCoreManager(private val appContext: Context) {
     fun getOpusDred(): Boolean =
         BuildConfig.OPUS_DRED_SUPPORTED && db.getSetting("opus_dred", "1") == "1"
 
+    fun getOpusDredDurationMs(): Int =
+        (db.getSetting("opus_dred_duration_ms", "100").toIntOrNull() ?: 100).coerceIn(10, 1040)
+
+    fun getOpusBitrateKbps(): Int =
+        (db.getSetting("opus_bitrate_kbps", "0").toIntOrNull() ?: 0).coerceIn(0, 510)
+
+    fun getOpusPacketLossPerc(): Int =
+        (db.getSetting("opus_packet_loss_perc", "10").toIntOrNull() ?: 10).coerceIn(0, 100)
+
+    fun getOpusComplexity(): Int =
+        (db.getSetting("opus_complexity", "-1").toIntOrNull() ?: -1).coerceIn(-1, 10)
+
     fun setOpusParams(
         bandwidthHz: Int,
         useFec: Boolean,
         useDtx: Boolean,
-        useDred: Boolean = getOpusDred()
+        useDred: Boolean = getOpusDred(),
+        dredDurationMs: Int = getOpusDredDurationMs(),
+        bitrateKbps: Int = getOpusBitrateKbps(),
+        packetLossPerc: Int = getOpusPacketLossPerc(),
+        complexity: Int = getOpusComplexity()
     ) {
         db.setSetting("opus_bandwidth", bandwidthHz.toString())
         db.setSetting("opus_fec", if (useFec) "1" else "0")
         db.setSetting("opus_dtx", if (useDtx) "1" else "0")
+        db.setSetting("opus_bitrate_kbps", bitrateKbps.coerceIn(0, 510).toString())
+        db.setSetting("opus_packet_loss_perc", packetLossPerc.coerceIn(0, 100).toString())
+        db.setSetting("opus_complexity", complexity.coerceIn(-1, 10).toString())
         if (BuildConfig.OPUS_DRED_SUPPORTED) {
             db.setSetting("opus_dred", if (useDred) "1" else "0")
+            db.setSetting("opus_dred_duration_ms", dredDurationMs.coerceIn(10, 1040).toString())
         }
         applySavedOpusParams()
     }
@@ -783,12 +804,33 @@ class SipCoreManager(private val appContext: Context) {
         val bw = getOpusBandwidth()
         val fec = if (getOpusFec()) 1 else 0
         val dtx = if (getOpusDtx()) 1 else 0
-        val parts = mutableListOf("useinbandfec=$fec", "usedtx=$dtx")
+        val bitrateKbps = getOpusBitrateKbps()
+        val lossPerc = getOpusPacketLossPerc()
+        val complexity = getOpusComplexity()
+
+        try {
+            if (complexity in 0..10) {
+                Os.setenv("MS2_OPUS_COMPLEXITY", complexity.toString(), true)
+            } else {
+                Os.unsetenv("MS2_OPUS_COMPLEXITY")
+            }
+        } catch (_: Exception) {
+        }
+
+        val parts = mutableListOf(
+            "useinbandfec=$fec",
+            "usedtx=$dtx",
+            "packetlosspercentage=$lossPerc"
+        )
+        if (bitrateKbps > 0) {
+            parts.add("maxaveragebitrate=${bitrateKbps * 1000}")
+        }
         if (BuildConfig.OPUS_DRED_SUPPORTED) {
             val dred = if (getOpusDred()) 1 else 0
             parts.add("usedred=$dred")
             if (dred == 1) {
-                parts.add("dred_duration=10")
+                val dur10ms = (getOpusDredDurationMs() / 10).coerceIn(1, 104)
+                parts.add("dred_duration=$dur10ms")
             }
         }
         if (bw > 0) {

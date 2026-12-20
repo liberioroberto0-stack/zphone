@@ -968,6 +968,23 @@ fun SettingsScreen(mgr: SipCoreManager) {
     var opusFec by remember { mutableStateOf(mgr.getOpusFec()) }
     var opusDtx by remember { mutableStateOf(mgr.getOpusDtx()) }
     var opusDred by remember { mutableStateOf(mgr.getOpusDred()) }
+    var opusDredDurationMs by remember { mutableIntStateOf(mgr.getOpusDredDurationMs()) }
+    var opusBitrateKbps by remember { mutableIntStateOf(mgr.getOpusBitrateKbps()) }
+    var opusPacketLossPerc by remember { mutableIntStateOf(mgr.getOpusPacketLossPerc()) }
+    var opusComplexity by remember { mutableIntStateOf(mgr.getOpusComplexity()) }
+
+    fun applyOpusSettings() {
+        mgr.setOpusParams(
+            bandwidthHz = opusBandwidth,
+            useFec = opusFec,
+            useDtx = opusDtx,
+            useDred = opusDred,
+            dredDurationMs = opusDredDurationMs,
+            bitrateKbps = opusBitrateKbps,
+            packetLossPerc = opusPacketLossPerc,
+            complexity = opusComplexity
+        )
+    }
     var audioCodecs by remember { mutableStateOf(mgr.getCodecs(false)) }
     var videoCodecs by remember { mutableStateOf(mgr.getCodecs(true)) }
 
@@ -1150,12 +1167,80 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         if (opusBandwidth == hz) {
                             Button(onClick = {
                                 opusBandwidth = hz
-                                mgr.setOpusParams(opusBandwidth, opusFec, opusDtx)
+                                applyOpusSettings()
                             }) { Text(lbl, fontSize = 11.sp) }
                         } else {
                             OutlinedButton(onClick = {
                                 opusBandwidth = hz
-                                mgr.setOpusParams(opusBandwidth, opusFec, opusDtx)
+                                applyOpusSettings()
+                            }) { Text(lbl, fontSize = 11.sp) }
+                        }
+                    }
+                }
+                Text("Битрейт (OPUS_SET_BITRATE):", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                val bitrateModes = listOf(
+                    0 to "Авто",
+                    16 to "16к",
+                    24 to "24к",
+                    32 to "32к",
+                    48 to "48к",
+                    64 to "64к",
+                    96 to "96к"
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    bitrateModes.forEach { (kbps, lbl) ->
+                        if (opusBitrateKbps == kbps) {
+                            Button(onClick = {
+                                opusBitrateKbps = kbps
+                                applyOpusSettings()
+                            }) { Text(lbl, fontSize = 11.sp) }
+                        } else {
+                            OutlinedButton(onClick = {
+                                opusBitrateKbps = kbps
+                                applyOpusSettings()
+                            }) { Text(lbl, fontSize = 11.sp) }
+                        }
+                    }
+                }
+                Text("Ожидаемые потери (OPUS_SET_PACKET_LOSS_PERC):", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                val lossModes = listOf(0, 5, 10, 20, 30, 50)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    lossModes.forEach { perc ->
+                        if (opusPacketLossPerc == perc) {
+                            Button(onClick = {
+                                opusPacketLossPerc = perc
+                                applyOpusSettings()
+                            }) { Text("$perc%", fontSize = 11.sp) }
+                        } else {
+                            OutlinedButton(onClick = {
+                                opusPacketLossPerc = perc
+                                applyOpusSettings()
+                            }) { Text("$perc%", fontSize = 11.sp) }
+                        }
+                    }
+                }
+                Text("Сложность энкодера (OPUS_SET_COMPLEXITY):", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                val complexityModes = listOf(-1 to "Авто", 2 to "2", 5 to "5", 8 to "8", 10 to "10")
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    complexityModes.forEach { (cplx, lbl) ->
+                        if (opusComplexity == cplx) {
+                            Button(onClick = {
+                                opusComplexity = cplx
+                                applyOpusSettings()
+                            }) { Text(lbl, fontSize = 11.sp) }
+                        } else {
+                            OutlinedButton(onClick = {
+                                opusComplexity = cplx
+                                applyOpusSettings()
                             }) { Text(lbl, fontSize = 11.sp) }
                         }
                     }
@@ -1173,7 +1258,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         checked = opusFec,
                         onCheckedChange = {
                             opusFec = it
-                            mgr.setOpusParams(opusBandwidth, opusFec, opusDtx)
+                            applyOpusSettings()
                         }
                     )
                 }
@@ -1190,7 +1275,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         checked = opusDtx,
                         onCheckedChange = {
                             opusDtx = it
-                            mgr.setOpusParams(opusBandwidth, opusFec, opusDtx, opusDred)
+                            applyOpusSettings()
                         }
                     )
                 }
@@ -1215,9 +1300,31 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         enabled = BuildConfig.OPUS_DRED_SUPPORTED,
                         onCheckedChange = {
                             opusDred = it
-                            mgr.setOpusParams(opusBandwidth, opusFec, opusDtx, opusDred)
+                            applyOpusSettings()
                         }
                     )
+                }
+                if (BuildConfig.OPUS_DRED_SUPPORTED && opusDred) {
+                    Text("Глубина DRED (OPUS_SET_DRED_DURATION):", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                    val dredDurModes = listOf(100, 200, 400, 600, 1000)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        dredDurModes.forEach { ms ->
+                            if (opusDredDurationMs == ms) {
+                                Button(onClick = {
+                                    opusDredDurationMs = ms
+                                    applyOpusSettings()
+                                }) { Text("$ms мс", fontSize = 11.sp) }
+                            } else {
+                                OutlinedButton(onClick = {
+                                    opusDredDurationMs = ms
+                                    applyOpusSettings()
+                                }) { Text("$ms мс", fontSize = 11.sp) }
+                            }
+                        }
+                    }
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
