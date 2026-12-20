@@ -3,6 +3,8 @@ package org.zphone.android.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.view.TextureView
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -36,10 +38,12 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Videocam
@@ -71,6 +75,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,8 +88,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import org.zphone.android.data.ActiveCallUi
+import org.zphone.android.data.CallStatsUi
 import org.zphone.android.data.Contact
 import org.zphone.android.data.SipAccount
 import org.zphone.android.data.formatDuration
@@ -231,7 +243,7 @@ fun DialerScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
             onValueChange = { target = it },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            placeholder = { Text("Номер, sip:user@domain или 192.168.1.50") },
+            placeholder = { Text("Номер, sip:user@domain или IP", fontSize = 13.sp, maxLines = 1) },
             trailingIcon = {
                 if (target.isNotEmpty()) {
                     IconButton(onClick = { target = target.dropLast(1) }) {
@@ -327,10 +339,15 @@ fun DialerScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
 fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
     var showDtmf by remember { mutableStateOf(false) }
     var showTransfer by remember { mutableStateOf(false) }
+    var showStats by remember { mutableStateOf(false) }
+    var stats by remember { mutableStateOf<CallStatsUi?>(null) }
     var elapsed by remember(call.callId) { mutableIntStateOf(call.durationSec) }
 
-    LaunchedEffect(call.callId, call.state) {
+    LaunchedEffect(call.callId, call.state, showStats) {
         while (call.state == "StreamsRunning" || call.state == "Connected") {
+            if (showStats) {
+                stats = mgr.getCurrentCallStats()
+            }
             delay(1000)
             elapsed += 1
         }
@@ -502,6 +519,16 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                 IconButton(onClick = { showDtmf = !showDtmf }) {
                     Icon(Icons.Default.Dialpad, contentDescription = "DTMF", tint = Color.White)
                 }
+                IconButton(onClick = {
+                    showStats = !showStats
+                    if (showStats) stats = mgr.getCurrentCallStats()
+                }) {
+                    Icon(
+                        Icons.Default.Info,
+                        contentDescription = "Статистика звонка",
+                        tint = if (showStats) Color(0xFF3584E4) else Color.White
+                    )
+                }
             }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -518,6 +545,47 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                 }
             }
         }
+    }
+
+    if (showStats) {
+        val s = stats ?: mgr.getCurrentCallStats()
+        AlertDialog(
+            onDismissRequest = { showStats = false },
+            title = { Text("Статистика звонка") },
+            text = {
+                if (s == null) {
+                    Text("Нет данных статистики")
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Длительность: ${formatDuration(maxOf(elapsed, s.durationSec))}", fontSize = 13.sp)
+                        Text("Аудиокодек: ${s.audioCodec}", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        if (s.audioFmtp.isNotBlank()) {
+                            Text("FMTP: ${s.audioFmtp}", fontSize = 11.sp, color = Color(0xFF9AA4B2))
+                        }
+                        if (call.hasVideo || call.remoteVideo) {
+                            Text("Видеокодек: ${s.videoCodec}", fontSize = 13.sp)
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        Text("RTT (задержка): %.1f мс".format(s.rttMs), fontSize = 13.sp)
+                        Text("Jitter: %.1f мс (буфер %.0f мс)".format(s.jitterMs, s.jitterBufMs), fontSize = 13.sp)
+                        Text("Потери пакетов: ↓%.1f%% / ↑%.1f%%".format(s.rxLossPct, s.txLossPct), fontSize = 13.sp)
+                        Text("Аудио битрейт: ↓%.1f / ↑%.1f кбит/с".format(s.audioDownKbps, s.audioUpKbps), fontSize = 13.sp)
+                        if (call.hasVideo || call.remoteVideo) {
+                            Text("Видео битрейт: ↓%.1f / ↑%.1f кбит/с".format(s.videoDownKbps, s.videoUpKbps), fontSize = 13.sp)
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        Text("Шифрование: ${s.encryption}", fontSize = 13.sp)
+                        if (s.zrtpCipher.isNotBlank() || s.zrtpKeyAgreement.isNotBlank()) {
+                            Text("ZRTP: ${s.zrtpCipher} / ${s.zrtpKeyAgreement}${if (s.zrtpPostQuantum) " (PQ)" else ""}", fontSize = 12.sp)
+                        }
+                        Text("ICE: ${s.iceState}", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showStats = false }) { Text("Закрыть") }
+            }
+        )
     }
 
     if (showTransfer) {
@@ -714,8 +782,10 @@ fun ChatScreen(mgr: SipCoreManager, initialPeer: String?, onClearInitial: () -> 
 // ============================================================================
 @Composable
 fun HistoryScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
+    val ctx = LocalContext.current
     val history by mgr.history.collectAsState()
     val fmt = remember { SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()) }
+    var saveContactPrefill by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
         Row(
@@ -730,32 +800,63 @@ fun HistoryScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
             items(history) { r ->
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Row(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             val arrow = if (r.direction == "incoming") "↙" else "↗"
-                            Text("$arrow ${r.remoteName}", fontWeight = FontWeight.Bold)
+                            Text("$arrow ${r.remoteName}", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             val enc = if (r.encryption != "None") " • ${r.encryption}${if (r.zrtpVerified) " ✓" else ""}" else ""
                             Text(
                                 "${fmt.format(Date(r.startedAt * 1000L))} • ${formatDuration(r.durationSec)}$enc",
-                                fontSize = 12.sp,
+                                fontSize = 11.sp,
                                 color = if (r.status == "missed") Color(0xFFFF6B6B) else Color(0xFF9AA4B2)
                             )
                         }
-                        IconButton(onClick = { mgr.makeCall(r.remoteUri, false) }) {
-                            Icon(Icons.Default.Call, contentDescription = "Позвонить")
+                        IconButton(onClick = { mgr.makeCall(r.remoteUri, false) }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.Call, contentDescription = "Позвонить", modifier = Modifier.size(20.dp))
                         }
-                        IconButton(onClick = { mgr.makeCall(r.remoteUri, true) }) {
-                            Icon(Icons.Default.Videocam, contentDescription = "Видео")
+                        IconButton(onClick = { mgr.makeCall(r.remoteUri, true) }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.Videocam, contentDescription = "Видео", modifier = Modifier.size(20.dp))
                         }
-                        IconButton(onClick = { onOpenChat(r.remoteUri) }) {
-                            Icon(Icons.Default.Chat, contentDescription = "Чат")
+                        IconButton(onClick = { onOpenChat(r.remoteUri) }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.Chat, contentDescription = "Чат", modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(
+                            onClick = { saveContactPrefill = r.remoteName to r.remoteUri },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(Icons.Default.PersonAdd, contentDescription = "Сохранить в контакты", modifier = Modifier.size(20.dp))
                         }
                     }
                 }
             }
         }
+    }
+
+    saveContactPrefill?.let { (prefillName, prefillUri) ->
+        var name by remember(prefillName, prefillUri) { mutableStateOf(prefillName) }
+        var uri by remember(prefillName, prefillUri) { mutableStateOf(prefillUri) }
+        AlertDialog(
+            onDismissRequest = { saveContactPrefill = null },
+            title = { Text("Сохранить в контакты") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Имя") }, singleLine = true)
+                    OutlinedTextField(value = uri, onValueChange = { uri = it }, label = { Text("SIP URI или IP:порт") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (name.isNotBlank() && uri.isNotBlank()) {
+                        mgr.saveContact(Contact(name = name.trim(), sipUri = uri.trim()))
+                        Toast.makeText(ctx, "Контакт сохранён", Toast.LENGTH_SHORT).show()
+                        saveContactPrefill = null
+                    }
+                }) { Text("Сохранить") }
+            },
+            dismissButton = { TextButton(onClick = { saveContactPrefill = null }) { Text("Отмена") } }
+        )
     }
 }
 
@@ -842,16 +943,33 @@ fun ContactsScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
 // ============================================================================
 @Composable
 fun SettingsScreen(mgr: SipCoreManager) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val accounts by mgr.accounts.collectAsState()
     val localDirect by mgr.localDirectUri.collectAsState()
     var editingAccount by remember { mutableStateOf<SipAccount?>(null) }
     var showAccountDialog by remember { mutableStateOf(false) }
     var localPortText by remember { mutableStateOf(mgr.getLocalSipPort().toString()) }
     var mandatoryEnc by remember { mutableStateOf(mgr.db.getSetting("mandatory_encryption", "0") == "1") }
-    var uploadPtime by remember { mutableIntStateOf(mgr.getUploadPtime()) }
-    var downloadPtime by remember { mutableIntStateOf(mgr.getDownloadPtime()) }
+    var uploadPtimeText by remember { mutableStateOf(mgr.getUploadPtime().toString()) }
+    var downloadPtimeText by remember { mutableStateOf(mgr.getDownloadPtime().toString()) }
+    var opusBandwidth by remember { mutableIntStateOf(mgr.getOpusBandwidth()) }
+    var opusFec by remember { mutableStateOf(mgr.getOpusFec()) }
+    var opusDtx by remember { mutableStateOf(mgr.getOpusDtx()) }
     var audioCodecs by remember { mutableStateOf(mgr.getCodecs(false)) }
     var videoCodecs by remember { mutableStateOf(mgr.getCodecs(true)) }
+
+    var updateCheckEnabled by remember { mutableStateOf(mgr.db.getSetting("update_check_enabled", "1") == "1") }
+    var updateStatus by remember { mutableStateOf("") }
+    var updateDownloadUrl by remember { mutableStateOf("") }
+    var checkingUpdates by remember { mutableStateOf(false) }
+    val currentVersion = remember {
+        try {
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.6"
+        } catch (_: Exception) {
+            "1.2.6"
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -964,50 +1082,104 @@ fun SettingsScreen(mgr: SipCoreManager) {
             }
         }
 
-        // Codecs + ptime
+        // Codecs + arbitrary ptime input
         Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Пакетизация аудио (ptime, мс)", fontWeight = FontWeight.Bold)
-                val ptimeChoices = listOf(0 to "Авто", 10 to "10", 20 to "20", 30 to "30", 40 to "40", 60 to "60")
-                Text("Исходящий (Upload):", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                Text("Введите произвольное значение в мс или 0 = авто", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = uploadPtimeText,
+                        onValueChange = { uploadPtimeText = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Upload (0=авто)", fontSize = 12.sp) },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = downloadPtimeText,
+                        onValueChange = { downloadPtimeText = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Download (0=авто)", fontSize = 12.sp) },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true
+                    )
+                }
+                Button(onClick = {
+                    val up = uploadPtimeText.toIntOrNull() ?: 0
+                    val down = downloadPtimeText.toIntOrNull() ?: 0
+                    uploadPtimeText = up.toString()
+                    downloadPtimeText = down.toString()
+                    mgr.setAudioPtime(up, down)
+                    Toast.makeText(ctx, "ptime сохранён: $up / $down мс", Toast.LENGTH_SHORT).show()
+                }) { Text("Применить ptime") }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                Text("Настройки Opus", fontWeight = FontWeight.Bold)
+                Text("Полоса пропускания:", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                val opusModes = listOf(
+                    0 to "Авто",
+                    8000 to "NB (8к)",
+                    16000 to "WB (16к)",
+                    24000 to "SWB (24к)",
+                    48000 to "FB (48к)"
+                )
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    ptimeChoices.forEach { (ms, lbl) ->
-                        if (uploadPtime == ms) {
+                    opusModes.forEach { (hz, lbl) ->
+                        if (opusBandwidth == hz) {
                             Button(onClick = {
-                                uploadPtime = ms
-                                mgr.setAudioPtime(uploadPtime, downloadPtime)
+                                opusBandwidth = hz
+                                mgr.setOpusParams(opusBandwidth, opusFec, opusDtx)
                             }) { Text(lbl, fontSize = 11.sp) }
                         } else {
                             OutlinedButton(onClick = {
-                                uploadPtime = ms
-                                mgr.setAudioPtime(uploadPtime, downloadPtime)
+                                opusBandwidth = hz
+                                mgr.setOpusParams(opusBandwidth, opusFec, opusDtx)
                             }) { Text(lbl, fontSize = 11.sp) }
                         }
                     }
                 }
-                Text("Входящий (Download / SDP):", fontSize = 12.sp, color = Color(0xFF9AA4B2))
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    ptimeChoices.forEach { (ms, lbl) ->
-                        if (downloadPtime == ms) {
-                            Button(onClick = {
-                                downloadPtime = ms
-                                mgr.setAudioPtime(uploadPtime, downloadPtime)
-                            }) { Text(lbl, fontSize = 11.sp) }
-                        } else {
-                            OutlinedButton(onClick = {
-                                downloadPtime = ms
-                                mgr.setAudioPtime(uploadPtime, downloadPtime)
-                            }) { Text(lbl, fontSize = 11.sp) }
-                        }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("FEC (useinbandfec=1)", fontSize = 13.sp)
+                        Text("Коррекция потерь пакетов", fontSize = 11.sp, color = Color(0xFF9AA4B2))
                     }
+                    Switch(
+                        checked = opusFec,
+                        onCheckedChange = {
+                            opusFec = it
+                            mgr.setOpusParams(opusBandwidth, opusFec, opusDtx)
+                        }
+                    )
                 }
-                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("DTX (usedtx=1)", fontSize = 13.sp)
+                        Text("Экономия трафика в паузах речи", fontSize = 11.sp, color = Color(0xFF9AA4B2))
+                    }
+                    Switch(
+                        checked = opusDtx,
+                        onCheckedChange = {
+                            opusDtx = it
+                            mgr.setOpusParams(opusBandwidth, opusFec, opusDtx)
+                        }
+                    )
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                 Text("Аудиокодеки", fontWeight = FontWeight.Bold)
                 audioCodecs.forEach { c ->
                     Row(
@@ -1040,6 +1212,65 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         )
                         Text("${c.mime.uppercase()} • ${c.clockRate} Гц")
                     }
+                }
+            }
+        }
+
+        // Updates & Version Check
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Обновления программы", fontWeight = FontWeight.Bold)
+                Text("Текущая версия: v$currentVersion", fontSize = 13.sp, color = Color(0xFF9AA4B2))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Разрешить проверку обновлений", fontSize = 14.sp)
+                        Text("Запрос последней версии с GitHub", fontSize = 11.sp, color = Color(0xFF9AA4B2))
+                    }
+                    Switch(
+                        checked = updateCheckEnabled,
+                        onCheckedChange = {
+                            updateCheckEnabled = it
+                            mgr.db.setSetting("update_check_enabled", if (it) "1" else "0")
+                            if (!it) {
+                                updateStatus = "Проверка обновлений отключена"
+                                updateDownloadUrl = ""
+                            }
+                        }
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = updateCheckEnabled && !checkingUpdates,
+                        onClick = {
+                            checkingUpdates = true
+                            updateStatus = "Проверка..."
+                            updateDownloadUrl = ""
+                            scope.launch {
+                                val (msg, url) = withContext(Dispatchers.IO) {
+                                    checkLatestGithubRelease(currentVersion)
+                                }
+                                updateStatus = msg
+                                updateDownloadUrl = url
+                                checkingUpdates = false
+                            }
+                        }
+                    ) {
+                        Text(if (checkingUpdates) "Проверка..." else "Проверить обновления")
+                    }
+                    if (updateDownloadUrl.isNotBlank()) {
+                        OutlinedButton(onClick = {
+                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updateDownloadUrl)))
+                        }) {
+                            Text("Скачать")
+                        }
+                    }
+                }
+                if (updateStatus.isNotBlank()) {
+                    Text(updateStatus, fontSize = 12.sp, color = Color(0xFFD0D7E2))
                 }
             }
         }
@@ -1141,5 +1372,46 @@ fun SettingsScreen(mgr: SipCoreManager) {
             },
             dismissButton = { TextButton(onClick = { showAccountDialog = false }) { Text("Отмена") } }
         )
+    }
+}
+
+private fun compareSemver(latest: String, current: String): Int {
+    val a = latest.trimStart('v', 'V').split('.').map { it.toIntOrNull() ?: 0 }
+    val b = current.trimStart('v', 'V').split('.').map { it.toIntOrNull() ?: 0 }
+    val n = maxOf(a.size, b.size)
+    for (i in 0 until n) {
+        val av = a.getOrElse(i) { 0 }
+        val bv = b.getOrElse(i) { 0 }
+        if (av != bv) return av.compareTo(bv)
+    }
+    return 0
+}
+
+private fun checkLatestGithubRelease(currentVersion: String): Pair<String, String> {
+    return try {
+        val conn = (URL("https://api.github.com/repos/liberioroberto0-stack/zphone/releases/latest").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 8000
+            readTimeout = 8000
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "ZPhone-Android/$currentVersion")
+        }
+        if (conn.responseCode != 200) {
+            return "Не удалось проверить (HTTP ${conn.responseCode})" to ""
+        }
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        val json = JSONObject(body)
+        val tag = json.optString("tag_name", "")
+        val htmlUrl = json.optString("html_url", "https://github.com/liberioroberto0-stack/zphone/releases")
+        if (tag.isBlank()) {
+            return "Релизы не найдены" to ""
+        }
+        if (compareSemver(tag, currentVersion) > 0) {
+            "Доступна новая версия: $tag (у вас v$currentVersion)" to htmlUrl
+        } else {
+            "Установлена актуальная версия (v$currentVersion)" to ""
+        }
+    } catch (e: Exception) {
+        "Ошибка проверки: ${e.message ?: "нет сети"}" to ""
     }
 }

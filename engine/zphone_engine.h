@@ -198,6 +198,7 @@ ZPHONE_API int   zphone_engine_set_codec_enabled(
     int enabled
 );
 ZPHONE_API void  zphone_engine_set_audio_ptime(ZPhoneEngine *engine, int upload_ptime, int download_ptime);
+ZPHONE_API void  zphone_engine_set_opus_params(ZPhoneEngine *engine, int max_rate_hz, int use_fec, int use_dtx);
 
 ZPHONE_API void  zphone_engine_free_string(char *str);
 

@@ -1546,6 +1546,35 @@ void zphone_engine_set_audio_ptime(ZPhoneEngine *engine, int upload_ptime, int d
     linphone_core_set_download_ptime(engine->core, download_ptime);
 }
 
+void zphone_engine_set_opus_params(ZPhoneEngine *engine, int max_rate_hz, int use_fec, int use_dtx) {
+    if (!engine || !engine->core) return;
+    char fmtp[192];
+    if (max_rate_hz > 0) {
+        snprintf(
+            fmtp, sizeof(fmtp),
+            "useinbandfec=%d;usedtx=%d;maxplaybackrate=%d;sprop-maxcapturerate=%d",
+            use_fec ? 1 : 0, use_dtx ? 1 : 0, max_rate_hz, max_rate_hz
+        );
+    } else {
+        snprintf(
+            fmtp, sizeof(fmtp),
+            "useinbandfec=%d;usedtx=%d",
+            use_fec ? 1 : 0, use_dtx ? 1 : 0
+        );
+    }
+    bctbx_list_t *pts = linphone_core_get_audio_payload_types(engine->core);
+    for (const bctbx_list_t *it = pts; it != NULL; it = it->next) {
+        LinphonePayloadType *pt = (LinphonePayloadType *)it->data;
+        if (!pt) continue;
+        const char *m = linphone_payload_type_get_mime_type(pt);
+        if (m && zphone_strcasecmp(m, "opus") == 0) {
+            linphone_payload_type_set_recv_fmtp(pt, fmtp);
+            linphone_payload_type_set_send_fmtp(pt, fmtp);
+        }
+    }
+    bctbx_list_free_with_data(pts, (bctbx_list_free_func)linphone_payload_type_unref);
+}
+
 void zphone_engine_free_string(char *str) {
     free(str);
 }

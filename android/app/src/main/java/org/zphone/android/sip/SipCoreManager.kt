@@ -20,6 +20,7 @@ import org.linphone.core.RegistrationState
 import org.linphone.core.TransportType
 import org.zphone.android.data.ActiveCallUi
 import org.zphone.android.data.CallRecord
+import org.zphone.android.data.CallStatsUi
 import org.zphone.android.data.ChatMsg
 import org.zphone.android.data.CodecItem
 import org.zphone.android.data.Contact
@@ -237,6 +238,7 @@ class SipCoreManager(private val appContext: Context) {
         syncAllAccounts()
         applySavedCodecs()
         applySavedPtime()
+        applySavedOpusParams()
         refreshAllFlows()
         refreshLocalDirectUri()
         notifyServiceStatus()
@@ -663,6 +665,74 @@ class SipCoreManager(private val appContext: Context) {
     private fun applySavedPtime() {
         core?.uploadPtime = getUploadPtime()
         core?.downloadPtime = getDownloadPtime()
+    }
+
+    // Opus settings: bandwidth (0=Auto, 8000=NB, 16000=WB, 24000=SWB, 48000=FB), FEC, DTX
+    fun getOpusBandwidth(): Int = db.getSetting("opus_bandwidth", "0").toIntOrNull() ?: 0
+
+    fun getOpusFec(): Boolean = db.getSetting("opus_fec", "1") == "1"
+
+    fun getOpusDtx(): Boolean = db.getSetting("opus_dtx", "0") == "1"
+
+    fun setOpusParams(bandwidthHz: Int, useFec: Boolean, useDtx: Boolean) {
+        db.setSetting("opus_bandwidth", bandwidthHz.toString())
+        db.setSetting("opus_fec", if (useFec) "1" else "0")
+        db.setSetting("opus_dtx", if (useDtx) "1" else "0")
+        applySavedOpusParams()
+    }
+
+    private fun applySavedOpusParams() {
+        val c = core ?: return
+        val bw = getOpusBandwidth()
+        val fec = if (getOpusFec()) 1 else 0
+        val dtx = if (getOpusDtx()) 1 else 0
+        val parts = mutableListOf("useinbandfec=$fec", "usedtx=$dtx")
+        if (bw > 0) {
+            parts.add("maxplaybackrate=$bw")
+            parts.add("sprop-maxcapturerate=$bw")
+        }
+        val fmtp = parts.joinToString(";")
+        c.audioPayloadTypes
+            .filter { it.mimeType.equals("opus", ignoreCase = true) }
+            .forEach { pt ->
+                pt.recvFmtp = fmtp
+                pt.sendFmtp = fmtp
+            }
+    }
+
+    fun getCurrentCallStats(): CallStatsUi? {
+        val c = core ?: return null
+        val call = c.currentCall ?: c.calls.firstOrNull() ?: return null
+        val aStats = call.audioStats
+        val vStats = call.videoStats
+        val aPt = call.currentParams.usedAudioPayloadType
+        val vPt = call.currentParams.usedVideoPayloadType
+        val enc = when (call.currentParams.mediaEncryption) {
+            MediaEncryption.ZRTP -> "ZRTP"
+            MediaEncryption.SRTP -> "SRTP"
+            MediaEncryption.DTLS -> "DTLS"
+            else -> "None"
+        }
+        return CallStatsUi(
+            audioCodec = aPt?.let { "${it.mimeType.uppercase()} ${it.clockRate / 1000}кГц/${it.channels}к" } ?: "—",
+            audioFmtp = aPt?.recvFmtp ?: "",
+            videoCodec = vPt?.let { "${it.mimeType.uppercase()} ${it.clockRate / 1000}кГц" } ?: "—",
+            durationSec = call.duration,
+            rttMs = (aStats?.roundTripDelay ?: 0f) * 1000f,
+            rxLossPct = aStats?.receiverLossRate ?: 0f,
+            txLossPct = aStats?.senderLossRate ?: 0f,
+            jitterMs = (aStats?.receiverInterarrivalJitter ?: 0f) * 1000f,
+            jitterBufMs = aStats?.jitterBufferSizeMs ?: 0f,
+            audioDownKbps = aStats?.downloadBandwidth ?: 0f,
+            audioUpKbps = aStats?.uploadBandwidth ?: 0f,
+            videoDownKbps = vStats?.downloadBandwidth ?: 0f,
+            videoUpKbps = vStats?.uploadBandwidth ?: 0f,
+            iceState = aStats?.iceState?.name ?: "—",
+            encryption = enc,
+            zrtpCipher = aStats?.zrtpCipherAlgo ?: "",
+            zrtpKeyAgreement = aStats?.zrtpKeyAgreementAlgo ?: "",
+            zrtpPostQuantum = aStats?.isZrtpKeyAgreementAlgoPostQuantum == true
+        )
     }
 
     fun setDefaultEncryption(enc: Int, mandatory: Boolean) {

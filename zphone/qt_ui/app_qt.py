@@ -499,11 +499,14 @@ class ZPhoneQtWindow(QMainWindow):
         self.btn_rec.clicked.connect(self._toggle_record)
         self.btn_xfer = QPushButton("Перевод")
         self.btn_xfer.clicked.connect(self._on_transfer)
+        self.btn_stats = QPushButton("Инфо")
+        self.btn_stats.setToolTip("Статистика текущего звонка")
+        self.btn_stats.clicked.connect(self._on_show_stats)
         self.btn_hangup = QPushButton("Сброс")
         self.btn_hangup.setObjectName("hangupBtn")
         self.btn_hangup.clicked.connect(self._hangup_current)
 
-        for b in (self.btn_mute, self.btn_vid, self.btn_hold, self.btn_dtmf, self.btn_rec, self.btn_xfer, self.btn_hangup):
+        for b in (self.btn_mute, self.btn_vid, self.btn_hold, self.btn_dtmf, self.btn_rec, self.btn_xfer, self.btn_stats, self.btn_hangup):
             ctrl_row.addWidget(b)
         ac.addLayout(ctrl_row)
 
@@ -670,6 +673,25 @@ class ZPhoneQtWindow(QMainWindow):
         if ok and target.strip():
             self.controller.blind_transfer(call.call_id, target.strip())
 
+    def _on_show_stats(self) -> None:
+        call = self._selected_call()
+        if not call:
+            return
+        dur = max(call.duration_sec, int(time.time()) - call.connected_at) if call.connected_at else call.duration_sec
+        lines = [
+            f"Собеседник: {call.remote_name} ({call.remote_uri})",
+            f"Состояние: {STATE_RU.get(call.state, call.state)}",
+            f"Длительность: {format_duration(dur)}",
+            f"RTT: {call.rtt_ms:.1f} мс",
+            f"Jitter: {call.jitter_ms:.1f} мс",
+            f"Потери пакетов: {call.loss_rate:.1f}%",
+            f"Битрейт: ↓{call.down_kbps:.1f} / ↑{call.up_kbps:.1f} кбит/с",
+            f"Шифрование: {call.encryption_mode}{' (SAS ✓)' if call.sas_verified else ''}",
+        ]
+        if call.cipher_algo or call.key_agreement:
+            lines.append(f"ZRTP: {call.cipher_algo} / {call.key_agreement}")
+        QMessageBox.information(self, "Статистика звонка", "\n".join(lines))
+
     # =========================================================================
     # Tab 3: SIP MESSAGE Chats
     # =========================================================================
@@ -798,6 +820,9 @@ class ZPhoneQtWindow(QMainWindow):
             self.hist_filter.addItem(lbl, fid)
         self.hist_filter.currentIndexChanged.connect(lambda _i: self._refresh_history())
         bar.addWidget(self.hist_filter)
+        save_c_btn = QPushButton("+ В контакты")
+        save_c_btn.clicked.connect(self._save_history_to_contacts)
+        bar.addWidget(save_c_btn)
         clr = QPushButton("Очистить")
         clr.clicked.connect(lambda: (self.controller.storage.clear_call_history(), self._refresh_history()))
         bar.addWidget(clr)
@@ -819,7 +844,22 @@ class ZPhoneQtWindow(QMainWindow):
             enc = f" • {rec.encryption}{' ✓' if rec.zrtp_verified else ''}" if rec.encryption != "None" else ""
             it = QListWidgetItem(f"{arrow} {rec.remote_name} ({ts}) • {format_duration(rec.duration_sec)}{enc}")
             it.setData(Qt.UserRole, rec.remote_uri)
+            it.setData(Qt.UserRole + 1, rec.remote_name)
             self.hist_list.addItem(it)
+
+    def _save_history_to_contacts(self) -> None:
+        it = self.hist_list.currentItem()
+        if not it:
+            return
+        uri = it.data(Qt.UserRole) or ""
+        name = it.data(Qt.UserRole + 1) or ""
+        if not uri:
+            return
+        dlg = ContactEditorDialog(self, prefill_name=name, prefill_uri=uri)
+        if dlg.exec() == QDialog.Accepted:
+            self.controller.storage.save_contact(dlg.contact)
+            self._refresh_contacts()
+            self._refresh_history()
 
     # =========================================================================
     # Tab 5: Contacts

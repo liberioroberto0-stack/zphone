@@ -8,7 +8,9 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk
 
+from .. import __version__
 from ..engine_bridge import PhoneController, VIDEO_PREVIEW
+from ..updater import check_latest_release
 from ..models import (
     AudioDevice,
     CodecInfo,
@@ -36,14 +38,12 @@ TRANSPORT_OPTIONS = [
     (TRANSPORT_UDP, "UDP"),
 ]
 
-PTIME_OPTIONS = [
-    (0, "Авто (по умолчанию кодека)"),
-    (10, "10 мс"),
-    (20, "20 мс (стандарт)"),
-    (30, "30 мс"),
-    (40, "40 мс"),
-    (60, "60 мс"),
-    (80, "80 мс"),
+OPUS_BW_OPTIONS = [
+    (0, "Авто"),
+    (8000, "Opus NB (Narrowband — 8 кГц)"),
+    (16000, "Opus WB (Wideband — 16 кГц)"),
+    (24000, "Opus SWB (Super-Wideband — 24 кГц)"),
+    (48000, "Opus FB (Fullband — 48 кГц)"),
 ]
 
 REG_STATE_RU = {
@@ -457,29 +457,56 @@ class SettingsDialog(Adw.PreferencesWindow):
 
         ptime_grp = Adw.PreferencesGroup(
             title="Пакетизация аудио (ptime)",
-            description="Длительность RTP-пакетов аудио в миллисекундах (0 — автоматически).",
+            description="Произвольная длительность RTP-пакета в мс (0 — автоматически).",
         )
         cur_up, cur_down = self.controller.get_audio_ptime()
-        ptime_labels = [lbl for _v, lbl in PTIME_OPTIONS]
 
-        self.up_ptime_row = Adw.ComboRow(
-            title="Исходящий ptime (Upload)",
-            model=Gtk.StringList.new(ptime_labels),
-        )
-        up_idx = next((i for i, (v, _) in enumerate(PTIME_OPTIONS) if v == cur_up), 0)
-        self.up_ptime_row.set_selected(up_idx)
-        self.up_ptime_row.connect("notify::selected", self._on_ptime_changed)
+        self.up_ptime_row = Adw.SpinRow.new_with_range(0, 200, 10)
+        self.up_ptime_row.set_title("Исходящий ptime (Upload, мс)")
+        self.up_ptime_row.set_subtitle("0 — по умолчанию кодека")
+        self.up_ptime_row.set_value(cur_up)
+        self.up_ptime_row.connect("notify::value", self._on_ptime_changed)
         ptime_grp.add(self.up_ptime_row)
 
-        self.down_ptime_row = Adw.ComboRow(
-            title="Входящий ptime (Download / SDP)",
-            model=Gtk.StringList.new(ptime_labels),
-        )
-        down_idx = next((i for i, (v, _) in enumerate(PTIME_OPTIONS) if v == cur_down), 0)
-        self.down_ptime_row.set_selected(down_idx)
-        self.down_ptime_row.connect("notify::selected", self._on_ptime_changed)
+        self.down_ptime_row = Adw.SpinRow.new_with_range(0, 200, 10)
+        self.down_ptime_row.set_title("Входящий ptime (Download / SDP, мс)")
+        self.down_ptime_row.set_subtitle("0 — не задавать")
+        self.down_ptime_row.set_value(cur_down)
+        self.down_ptime_row.connect("notify::value", self._on_ptime_changed)
         ptime_grp.add(self.down_ptime_row)
         page.add(ptime_grp)
+
+        # Opus tuning group
+        opus_grp = Adw.PreferencesGroup(
+            title="Настройки Opus",
+            description="Полоса пропускания, коррекция потерь (FEC) и экономия трафика (DTX).",
+        )
+        cur_bw, cur_fec, cur_dtx = self.controller.get_opus_params()
+        self.opus_bw_row = Adw.ComboRow(
+            title="Полоса пропускания Opus",
+            model=Gtk.StringList.new([lbl for _v, lbl in OPUS_BW_OPTIONS]),
+        )
+        bw_idx = next((i for i, (v, _) in enumerate(OPUS_BW_OPTIONS) if v == cur_bw), 0)
+        self.opus_bw_row.set_selected(bw_idx)
+        self.opus_bw_row.connect("notify::selected", self._on_opus_changed)
+        opus_grp.add(self.opus_bw_row)
+
+        self.opus_fec_row = Adw.SwitchRow(
+            title="FEC (useinbandfec=1)",
+            subtitle="Встроенная коррекция потерянных пакетов",
+            active=cur_fec,
+        )
+        self.opus_fec_row.connect("notify::active", self._on_opus_changed)
+        opus_grp.add(self.opus_fec_row)
+
+        self.opus_dtx_row = Adw.SwitchRow(
+            title="DTX (usedtx=1)",
+            subtitle="Прерывистая передача (экономия трафика в паузах)",
+            active=cur_dtx,
+        )
+        self.opus_dtx_row.connect("notify::active", self._on_opus_changed)
+        opus_grp.add(self.opus_dtx_row)
+        page.add(opus_grp)
 
         audio_grp = Adw.PreferencesGroup(
             title="Аудиокодеки",
@@ -528,9 +555,15 @@ class SettingsDialog(Adw.PreferencesWindow):
         return row
 
     def _on_ptime_changed(self, *_args) -> None:
-        up = PTIME_OPTIONS[self.up_ptime_row.get_selected()][0]
-        down = PTIME_OPTIONS[self.down_ptime_row.get_selected()][0]
+        up = int(self.up_ptime_row.get_value())
+        down = int(self.down_ptime_row.get_value())
         self.controller.set_audio_ptime(up, down)
+
+    def _on_opus_changed(self, *_args) -> None:
+        bw = OPUS_BW_OPTIONS[self.opus_bw_row.get_selected()][0]
+        fec = self.opus_fec_row.get_active()
+        dtx = self.opus_dtx_row.get_active()
+        self.controller.set_opus_params(bw, fec, dtx)
 
     # =========================================================================
     # Page 4: Security (ZRTP) & General Preferences
@@ -622,7 +655,61 @@ class SettingsDialog(Adw.PreferencesWindow):
         gen_grp.add(self.ring_file_row)
 
         page.add(gen_grp)
+
+        # Updates group
+        upd_grp = Adw.PreferencesGroup(
+            title="Обновления программы",
+            description=f"Текущая версия: v{__version__}",
+        )
+        self.upd_en_row = Adw.SwitchRow(
+            title="Разрешить проверку обновлений",
+            subtitle="Запрашивать последнюю версию с GitHub",
+            active=self.controller.storage.get_setting("update_check_enabled", "1") == "1",
+        )
+        self.upd_en_row.connect("notify::active", self._on_upd_toggle)
+        upd_grp.add(self.upd_en_row)
+
+        self.upd_action_row = Adw.ActionRow(
+            title="Проверка версии",
+            subtitle="Нажмите кнопку, чтобы проверить наличие новой версии",
+        )
+        self.upd_btn = Gtk.Button(label="Проверить обновления")
+        self.upd_btn.set_valign(Gtk.Align.CENTER)
+        self.upd_btn.set_sensitive(self.upd_en_row.get_active())
+        self.upd_btn.connect("clicked", self._on_check_updates)
+        self.upd_action_row.add_suffix(self.upd_btn)
+        upd_grp.add(self.upd_action_row)
+        page.add(upd_grp)
+
         self.add(page)
+
+    def _on_upd_toggle(self, row: Adw.SwitchRow, _pspec) -> None:
+        enabled = row.get_active()
+        self.controller.storage.set_setting("update_check_enabled", "1" if enabled else "0")
+        self.upd_btn.set_sensitive(enabled)
+        if not enabled:
+            self.upd_action_row.set_subtitle("Проверка обновлений отключена")
+
+    def _on_check_updates(self, _btn: Gtk.Button) -> None:
+        import threading
+        import webbrowser
+
+        self.upd_btn.set_sensitive(False)
+        self.upd_action_row.set_subtitle("Проверка...")
+
+        def _worker():
+            msg, url = check_latest_release(__version__)
+
+            def _apply():
+                self.upd_action_row.set_subtitle(msg)
+                self.upd_btn.set_sensitive(self.upd_en_row.get_active())
+                if url:
+                    webbrowser.open(url)
+                return False
+
+            GLib.idle_add(_apply)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _save_security(self, *_args) -> None:
         enc = ENC_OPTIONS[self.def_enc_row.get_selected()][0]

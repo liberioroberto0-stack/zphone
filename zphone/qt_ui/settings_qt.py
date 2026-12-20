@@ -23,7 +23,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import __version__
 from ..engine_bridge import PhoneController, VIDEO_PREVIEW
+from ..updater import check_latest_release
 from ..models import (
     AudioDevice,
     CodecInfo,
@@ -52,14 +54,12 @@ TRANSPORT_OPTIONS = [
     (TRANSPORT_UDP, "UDP"),
 ]
 
-PTIME_OPTIONS = [
-    (0, "Авто (по умолчанию)"),
-    (10, "10 мс"),
-    (20, "20 мс (стандарт)"),
-    (30, "30 мс"),
-    (40, "40 мс"),
-    (60, "60 мс"),
-    (80, "80 мс"),
+OPUS_BW_OPTIONS = [
+    (0, "Авто"),
+    (8000, "Opus NB (Narrowband — 8 кГц)"),
+    (16000, "Opus WB (Wideband — 16 кГц)"),
+    (24000, "Opus SWB (Super-Wideband — 24 кГц)"),
+    (48000, "Opus FB (Fullband — 48 кГц)"),
 ]
 
 REG_STATE_RU = {
@@ -464,21 +464,48 @@ class SettingsDialogQt(QDialog):
 
         ptime_form = QFormLayout()
         cur_up, cur_down = self.controller.get_audio_ptime()
-        self.up_ptime_combo = QComboBox()
-        self.down_ptime_combo = QComboBox()
-        for i, (val, lbl) in enumerate(PTIME_OPTIONS):
-            self.up_ptime_combo.addItem(lbl, val)
-            self.down_ptime_combo.addItem(lbl, val)
-            if val == cur_up:
-                self.up_ptime_combo.setCurrentIndex(i)
-            if val == cur_down:
-                self.down_ptime_combo.setCurrentIndex(i)
-        self.up_ptime_combo.currentIndexChanged.connect(self._on_ptime_changed)
-        self.down_ptime_combo.currentIndexChanged.connect(self._on_ptime_changed)
-        ptime_form.addRow("Исходящий ptime (Upload):", self.up_ptime_combo)
-        ptime_form.addRow("Входящий ptime (Download):", self.down_ptime_combo)
+        self.up_ptime_spin = QSpinBox()
+        self.up_ptime_spin.setRange(0, 200)
+        self.up_ptime_spin.setSingleStep(10)
+        self.up_ptime_spin.setSpecialValueText("0 (авто)")
+        self.up_ptime_spin.setValue(cur_up)
+        self.up_ptime_spin.valueChanged.connect(self._on_ptime_changed)
+
+        self.down_ptime_spin = QSpinBox()
+        self.down_ptime_spin.setRange(0, 200)
+        self.down_ptime_spin.setSingleStep(10)
+        self.down_ptime_spin.setSpecialValueText("0 (авто)")
+        self.down_ptime_spin.setValue(cur_down)
+        self.down_ptime_spin.valueChanged.connect(self._on_ptime_changed)
+
+        ptime_form.addRow("Исходящий ptime (Upload, мс):", self.up_ptime_spin)
+        ptime_form.addRow("Входящий ptime (Download, мс):", self.down_ptime_spin)
         lay.addWidget(QLabel("<b>Пакетизация аудио (ptime)</b>"))
         lay.addLayout(ptime_form)
+        lay.addSpacing(8)
+
+        # Opus tuning
+        lay.addWidget(QLabel("<b>Настройки Opus</b>"))
+        opus_form = QFormLayout()
+        cur_bw, cur_fec, cur_dtx = self.controller.get_opus_params()
+        self.opus_bw_combo = QComboBox()
+        for i, (val, lbl) in enumerate(OPUS_BW_OPTIONS):
+            self.opus_bw_combo.addItem(lbl, val)
+            if val == cur_bw:
+                self.opus_bw_combo.setCurrentIndex(i)
+        self.opus_bw_combo.currentIndexChanged.connect(self._on_opus_changed)
+        opus_form.addRow("Полоса Opus:", self.opus_bw_combo)
+        lay.addLayout(opus_form)
+
+        self.opus_fec_cb = QCheckBox("FEC (useinbandfec=1) — коррекция потерь пакетов")
+        self.opus_fec_cb.setChecked(cur_fec)
+        self.opus_fec_cb.toggled.connect(self._on_opus_changed)
+        lay.addWidget(self.opus_fec_cb)
+
+        self.opus_dtx_cb = QCheckBox("DTX (usedtx=1) — экономия трафика в паузах")
+        self.opus_dtx_cb.setChecked(cur_dtx)
+        self.opus_dtx_cb.toggled.connect(self._on_opus_changed)
+        lay.addWidget(self.opus_dtx_cb)
         lay.addSpacing(10)
 
         lay.addWidget(QLabel("<b>Аудиокодеки</b>"))
@@ -508,9 +535,14 @@ class SettingsDialogQt(QDialog):
         return cb
 
     def _on_ptime_changed(self) -> None:
-        up = int(self.up_ptime_combo.currentData() or 0)
-        down = int(self.down_ptime_combo.currentData() or 0)
-        self.controller.set_audio_ptime(up, down)
+        self.controller.set_audio_ptime(
+            int(self.up_ptime_spin.value()),
+            int(self.down_ptime_spin.value()),
+        )
+
+    def _on_opus_changed(self) -> None:
+        bw = int(self.opus_bw_combo.currentData() or 0)
+        self.controller.set_opus_params(bw, self.opus_fec_cb.isChecked(), self.opus_dtx_cb.isChecked())
 
     # Tab 4: Security & General
     def _build_security_tab(self) -> QWidget:
@@ -566,8 +598,51 @@ class SettingsDialogQt(QDialog):
         form.addRow("", self.tray_cb)
         form.addRow("", self.notif_cb)
         lay.addLayout(form)
+
+        lay.addSpacing(12)
+        lay.addWidget(QLabel(f"<b>Обновления программы</b> (текущая: v{__version__})"))
+        self.upd_en_cb = QCheckBox("Разрешить проверку обновлений с GitHub")
+        self.upd_en_cb.setChecked(self.controller.storage.get_setting("update_check_enabled", "1") == "1")
+        self.upd_en_cb.toggled.connect(self._on_upd_toggle)
+        lay.addWidget(self.upd_en_cb)
+
+        upd_row = QHBoxLayout()
+        self.upd_btn = QPushButton("Проверить обновления")
+        self.upd_btn.setEnabled(self.upd_en_cb.isChecked())
+        self.upd_btn.clicked.connect(self._on_check_updates)
+        self.upd_status_lbl = QLabel("")
+        upd_row.addWidget(self.upd_btn)
+        upd_row.addWidget(self.upd_status_lbl, 1)
+        lay.addLayout(upd_row)
+
         lay.addStretch()
         return w
+
+    def _on_upd_toggle(self, enabled: bool) -> None:
+        self.controller.storage.set_setting("update_check_enabled", "1" if enabled else "0")
+        self.upd_btn.setEnabled(enabled)
+        if not enabled:
+            self.upd_status_lbl.setText("Проверка отключена")
+
+    def _on_check_updates(self) -> None:
+        import threading
+        import webbrowser
+
+        self.upd_btn.setEnabled(False)
+        self.upd_status_lbl.setText("Проверка...")
+
+        def _worker():
+            msg, url = check_latest_release(__version__)
+            QTimer.singleShot(
+                0,
+                lambda: (
+                    self.upd_status_lbl.setText(msg),
+                    self.upd_btn.setEnabled(self.upd_en_cb.isChecked()),
+                    webbrowser.open(url) if url else None,
+                ),
+            )
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _save_sec(self) -> None:
         enc = int(self.def_enc.currentData())

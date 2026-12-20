@@ -34,6 +34,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import org.zphone.android.ZPhoneApp
 import org.zphone.android.sip.SipCoreManager
 import org.zphone.android.sip.ZPhoneService
@@ -104,7 +106,7 @@ fun ZPhoneRoot(mgr: SipCoreManager) {
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
                     icon = { Icon(Icons.Default.Dialpad, contentDescription = "Набор") },
-                    label = { Text("Набор") }
+                    label = { Text("Набор", fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
@@ -116,25 +118,25 @@ fun ZPhoneRoot(mgr: SipCoreManager) {
                             Icon(Icons.Default.Chat, contentDescription = "Чаты")
                         }
                     },
-                    label = { Text("Чаты") }
+                    label = { Text("Чаты", fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
                     icon = { Icon(Icons.Default.History, contentDescription = "История") },
-                    label = { Text("История") }
+                    label = { Text("История", fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
                     icon = { Icon(Icons.Default.Contacts, contentDescription = "Контакты") },
-                    label = { Text("Контакты") }
+                    label = { Text("Контакты", fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 4,
                     onClick = { selectedTab = 4 },
                     icon = { Icon(Icons.Default.Settings, contentDescription = "Настройки") },
-                    label = { Text("Настройки") }
+                    label = { Text("Настройки", fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 )
             }
         }

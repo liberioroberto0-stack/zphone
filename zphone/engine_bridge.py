@@ -382,6 +382,7 @@ class NativeEngine:
         ]
         L.zphone_engine_set_codec_enabled.restype = ctypes.c_int
         L.zphone_engine_set_audio_ptime.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        L.zphone_engine_set_opus_params.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int]
 
         L.zphone_engine_free_string.argtypes = [ctypes.c_void_p]
 
@@ -631,6 +632,11 @@ class NativeEngine:
 
     def set_audio_ptime(self, upload_ptime: int, download_ptime: int) -> None:
         self.lib.zphone_engine_set_audio_ptime(self._handle, int(upload_ptime), int(download_ptime))
+
+    def set_opus_params(self, max_rate_hz: int, use_fec: bool, use_dtx: bool) -> None:
+        self.lib.zphone_engine_set_opus_params(
+            self._handle, int(max_rate_hz), 1 if use_fec else 0, 1 if use_dtx else 0
+        )
 
     def poll_video_frame(self, stream_kind: int) -> Optional[Tuple[bytes, int, int, int]]:
         buf = self._frame_bufs[stream_kind]
@@ -969,6 +975,9 @@ class DemoEngine:
     def set_audio_ptime(self, upload_ptime: int, download_ptime: int) -> None:
         pass
 
+    def set_opus_params(self, max_rate_hz: int, use_fec: bool, use_dtx: bool) -> None:
+        pass
+
     def poll_video_frame(self, stream_kind: int) -> Optional[Tuple[bytes, int, int, int]]:
         has_video_call = any(
             c["state"] == "streams_running" and c["video"] for c in self._calls.values()
@@ -1075,6 +1084,7 @@ class PhoneController:
         self.apply_saved_devices()
         self.apply_saved_codecs()
         self.apply_saved_ptime()
+        self.apply_saved_opus_params()
 
         if self._iterate_source_id is None:
             self._iterate_source_id = _schedule_repeat(20, self._on_iterate_tick)
@@ -1205,6 +1215,23 @@ class PhoneController:
         self.storage.set_setting("audio_upload_ptime", str(up))
         self.storage.set_setting("audio_download_ptime", str(down))
         self.engine.set_audio_ptime(up, down)
+
+    def get_opus_params(self) -> Tuple[int, bool, bool]:
+        bw = int(self.storage.get_setting("opus_bandwidth", "0") or "0")
+        fec = self.storage.get_setting("opus_fec", "1") == "1"
+        dtx = self.storage.get_setting("opus_dtx", "0") == "1"
+        return (bw, fec, dtx)
+
+    def set_opus_params(self, max_rate_hz: int, use_fec: bool, use_dtx: bool) -> None:
+        bw = max(0, int(max_rate_hz))
+        self.storage.set_setting("opus_bandwidth", str(bw))
+        self.storage.set_setting("opus_fec", "1" if use_fec else "0")
+        self.storage.set_setting("opus_dtx", "1" if use_dtx else "0")
+        self.engine.set_opus_params(bw, use_fec, use_dtx)
+
+    def apply_saved_opus_params(self) -> None:
+        bw, fec, dtx = self.get_opus_params()
+        self.engine.set_opus_params(bw, fec, dtx)
 
     # Call actions
     def make_call(self, target: str, with_video: bool = False, account_id: Optional[int] = None) -> int:

@@ -209,6 +209,7 @@ class CallView(Gtk.Box):
         self.dtmf_btn = self._make_ctrl_btn("input-dialpad-symbolic", "Клавиатура DTMF", self._on_dtmf_toggle)
         self.rec_btn = self._make_ctrl_btn("media-record-symbolic", "Запись звонка", self._on_record)
         self.transfer_btn = self._make_ctrl_btn("mail-forward-symbolic", "Перевод звонка (Transfer)", self._on_transfer)
+        self.stats_btn = self._make_ctrl_btn("dialog-information-symbolic", "Статистика текущего звонка", self._on_show_stats)
 
         self.hangup_btn = Gtk.Button.new_from_icon_name("call-stop-symbolic")
         self.hangup_btn.add_css_class("call-hangup-btn")
@@ -223,6 +224,7 @@ class CallView(Gtk.Box):
             self.dtmf_btn,
             self.rec_btn,
             self.transfer_btn,
+            self.stats_btn,
             self.hangup_btn,
         ]:
             controls.append(b)
@@ -488,6 +490,51 @@ class CallView(Gtk.Box):
         call = self._selected_call()
         if call:
             self.controller.hangup_call(call.call_id)
+
+    def _on_show_stats(self, _btn: Gtk.Button) -> None:
+        call = self._selected_call()
+        if not call:
+            return
+        parent = self.get_root()
+        win = Adw.Window(title="Статистика текущего звонка", modal=True, transient_for=parent)
+        win.set_default_size(380, -1)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        box.append(Adw.HeaderBar())
+
+        lbl = Gtk.Label(xalign=0)
+        lbl.set_margin_top(14)
+        lbl.set_margin_bottom(16)
+        lbl.set_margin_start(16)
+        lbl.set_margin_end(16)
+        lbl.set_selectable(True)
+        box.append(lbl)
+
+        def _render() -> bool:
+            c = self.controller.active_calls.get(call.call_id)
+            if not c or not win.get_visible():
+                return False
+            import time as _t
+            dur = max(c.duration_sec, int(_t.time()) - c.connected_at) if c.connected_at else c.duration_sec
+            lines = [
+                f"Собеседник: {c.remote_name} ({c.remote_uri})",
+                f"Состояние: {STATE_RU.get(c.state, c.state)}",
+                f"Длительность: {format_duration(dur)}",
+                f"RTT (задержка): {c.rtt_ms:.1f} мс",
+                f"Jitter: {c.jitter_ms:.1f} мс",
+                f"Потери пакетов: {c.loss_rate:.1f} %",
+                f"Битрейт: ↓ {c.down_kbps:.1f} / ↑ {c.up_kbps:.1f} кбит/с",
+                f"Шифрование: {c.encryption_mode}{' (SAS подтверждён)' if c.sas_verified else ''}",
+            ]
+            if c.cipher_algo or c.key_agreement:
+                lines.append(f"ZRTP: {c.cipher_algo} / {c.key_agreement}")
+            lbl.set_label("\n".join(lines))
+            return True
+
+        _render()
+        GLib.timeout_add(1000, _render)
+        win.set_content(box)
+        win.present()
 
     def _on_transfer(self, _btn: Gtk.Button) -> None:
         call = self._selected_call()

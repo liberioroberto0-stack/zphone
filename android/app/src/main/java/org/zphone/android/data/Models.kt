@@ -101,6 +101,27 @@ data class ActiveCallUi(
     val durationSec: Int = 0
 )
 
+data class CallStatsUi(
+    val audioCodec: String = "—",
+    val audioFmtp: String = "",
+    val videoCodec: String = "—",
+    val durationSec: Int = 0,
+    val rttMs: Float = 0f,
+    val rxLossPct: Float = 0f,
+    val txLossPct: Float = 0f,
+    val jitterMs: Float = 0f,
+    val jitterBufMs: Float = 0f,
+    val audioDownKbps: Float = 0f,
+    val audioUpKbps: Float = 0f,
+    val videoDownKbps: Float = 0f,
+    val videoUpKbps: Float = 0f,
+    val iceState: String = "—",
+    val encryption: String = "None",
+    val zrtpCipher: String = "",
+    val zrtpKeyAgreement: String = "",
+    val zrtpPostQuantum: Boolean = false
+)
+
 fun normalizeSipUri(raw: String, defaultDomain: String = ""): String {
     var s = raw.trim()
     if (s.isEmpty()) return ""
