@@ -148,6 +148,8 @@ jobs:
             "-DOPUS_DRED=ON" `
             "-DOPUS_DEEP_PLC=ON" `
             "-DENABLE_AV1=OFF" `
+            "-DENABLE_VPX=OFF" `
+            "-DENABLE_FFMPEG=OFF" `
             "-DENABLE_UNIT_TESTS=OFF" `
             "-DENABLE_TESTS_COMPONENT=OFF" `
             "-DENABLE_DOC=OFF" `
