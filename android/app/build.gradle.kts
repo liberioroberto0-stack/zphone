@@ -12,8 +12,8 @@ android {
         applicationId = "org.zphone.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 122
-        versionName = "1.2.2"
+        versionCode = 123
+        versionName = "1.2.3"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

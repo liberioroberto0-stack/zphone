@@ -65,6 +65,9 @@ class SipCoreManager(private val appContext: Context) {
     private val _localDirectUri = MutableStateFlow("sip:0.0.0.0:5060")
     val localDirectUri: StateFlow<String> = _localDirectUri.asStateFlow()
 
+    private val _lastCallStatus = MutableStateFlow("")
+    val lastCallStatus: StateFlow<String> = _lastCallStatus.asStateFlow()
+
     var onIncomingCallAlert: ((ActiveCallUi) -> Unit)? = null
     var onCallEndedAlert: (() -> Unit)? = null
     var onMessageAlert: ((ChatMsg) -> Unit)? = null
@@ -114,6 +117,9 @@ class SipCoreManager(private val appContext: Context) {
             }
 
             if (state == Call.State.End || state == Call.State.Error || state == Call.State.Released) {
+                if (state == Call.State.Error && message.isNotBlank()) {
+                    _lastCallStatus.value = "Ошибка вызова: $message"
+                }
                 if (callLoggedSet.add(cid)) {
                     val connAt = callConnectedAt.remove(cid)
                     val dur = if (connAt != null) {
@@ -324,6 +330,9 @@ class SipCoreManager(private val appContext: Context) {
                     params.setRoutesAddresses(arrayOf(route))
                     params.isOutboundProxyEnabled = true
                 }
+            } else {
+                // Route outgoing calls through the registered SIP server & transport (TLS/TCP/UDP)
+                params.isOutboundProxyEnabled = true
             }
 
             if (acc.stunServer.isNotBlank() || acc.iceEnabled) {
@@ -351,6 +360,15 @@ class SipCoreManager(private val appContext: Context) {
         syncAllAccounts()
     }
 
+    fun setAccountEnabled(id: Long, enabled: Boolean) {
+        val acc = db.listAccounts().firstOrNull { it.id == id } ?: return
+        if (!enabled) {
+            regStatusMap[id] = "cleared" to "Отключён"
+        }
+        db.saveAccount(acc.copy(enabled = enabled))
+        syncAllAccounts()
+    }
+
     fun deleteAccount(id: Long) {
         db.deleteAccount(id)
         regStatusMap.remove(id)
@@ -361,19 +379,44 @@ class SipCoreManager(private val appContext: Context) {
         core?.refreshRegisters()
     }
 
+    private fun isDirectIpInput(raw: String): Boolean {
+        val stripped = raw.trim()
+            .removePrefix("sip:")
+            .removePrefix("sips:")
+            .substringBefore(';')
+        val hostPart = if (stripped.contains("@")) stripped.substringAfter("@") else stripped
+        return org.zphone.android.data.isIpOrHostPort(hostPart)
+    }
+
     // Calls (supports both SIP server and Direct IP calls without any account!)
     fun makeCall(rawTarget: String, withVideo: Boolean): Boolean {
         val c = core ?: return false
-        val defDomain = db.listAccounts().firstOrNull { it.isDefault && it.enabled }?.domain ?: ""
-        val norm = normalizeSipUri(rawTarget, defDomain)
+        _lastCallStatus.value = ""
+        val trimmed = rawTarget.trim()
+        if (trimmed.isEmpty()) return false
+
+        val isDirectIp = isDirectIpInput(trimmed)
+        val enabledAccounts = db.listAccounts().filter { it.enabled }
+        val defAcc = enabledAccounts.firstOrNull { it.isDefault } ?: enabledAccounts.firstOrNull()
+        val defDomain = if (isDirectIp) "" else (defAcc?.domain ?: "")
+        val norm = normalizeSipUri(trimmed, defDomain)
         if (norm.isBlank()) return false
 
-        val addr = c.interpretUrl(norm) ?: Factory.instance().createAddress(norm) ?: return false
+        val addr = Factory.instance().createAddress(norm) ?: c.interpretUrl(norm) ?: return false
         val params = c.createCallParams(null) ?: return false
         params.isAudioEnabled = true
         params.isVideoEnabled = withVideo
-        val enc = db.getSetting("default_encryption", "2").toIntOrNull() ?: 2
-        params.mediaEncryption = intToMediaEncryption(enc)
+
+        if (!isDirectIp && defAcc != null) {
+            val lpAcc = accountMap[defAcc.id] ?: c.defaultAccount
+            if (lpAcc != null) {
+                params.account = lpAcc
+            }
+            params.mediaEncryption = intToMediaEncryption(defAcc.encryption)
+        } else {
+            val enc = db.getSetting("default_encryption", "2").toIntOrNull() ?: 2
+            params.mediaEncryption = intToMediaEncryption(enc)
+        }
         return c.inviteAddressWithParams(addr, params) != null
     }
 

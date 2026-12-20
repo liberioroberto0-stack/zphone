@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
@@ -144,13 +145,15 @@ fun DialerScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
     val ctx = LocalContext.current
     val accounts by mgr.accounts.collectAsState()
     val localDirect by mgr.localDirectUri.collectAsState()
+    val lastCallStatus by mgr.lastCallStatus.collectAsState()
     var target by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         mgr.refreshLocalDirectUri()
     }
 
-    val defAcc = accounts.firstOrNull { it.isDefault } ?: accounts.firstOrNull()
+    val enabledAccounts = accounts.filter { it.enabled }
+    val defAcc = enabledAccounts.firstOrNull { it.isDefault } ?: enabledAccounts.firstOrNull()
     val statusColor = when (defAcc?.regState) {
         "ok" -> Color(0xFF2EC27E)
         "progress" -> Color(0xFFE5A50A)
@@ -208,6 +211,14 @@ fun DialerScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
                     ) {
                         Icon(Icons.Default.ContentCopy, contentDescription = "Копировать", modifier = Modifier.size(16.dp))
                     }
+                }
+                if (lastCallStatus.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = lastCallStatus,
+                        fontSize = 12.sp,
+                        color = Color(0xFFFF6B6B)
+                    )
                 }
             }
         }
@@ -833,7 +844,8 @@ fun ContactsScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
 fun SettingsScreen(mgr: SipCoreManager) {
     val accounts by mgr.accounts.collectAsState()
     val localDirect by mgr.localDirectUri.collectAsState()
-    var showAddAcc by remember { mutableStateOf(false) }
+    var editingAccount by remember { mutableStateOf<SipAccount?>(null) }
+    var showAccountDialog by remember { mutableStateOf(false) }
     var localPortText by remember { mutableStateOf(mgr.getLocalSipPort().toString()) }
     var mandatoryEnc by remember { mutableStateOf(mgr.db.getSetting("mandatory_encryption", "0") == "1") }
     var uploadPtime by remember { mutableIntStateOf(mgr.getUploadPtime()) }
@@ -879,20 +891,48 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("SIP-аккаунты", fontWeight = FontWeight.Bold)
-                    Button(onClick = { showAddAcc = true }) { Text("+ Аккаунт") }
+                    Button(onClick = {
+                        editingAccount = null
+                        showAccountDialog = true
+                    }) { Text("+ Аккаунт") }
                 }
                 if (accounts.isEmpty()) {
                     Text("Аккаунты не добавлены (работают прямые звонки по IP).", fontSize = 13.sp, color = Color(0xFF9AA4B2))
                 } else {
                     accounts.forEach { acc ->
+                        val encLbl = when (acc.encryption) {
+                            1 -> "SRTP"
+                            2 -> "ZRTP"
+                            3 -> "DTLS"
+                            else -> "Нет"
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Switch(
+                                checked = acc.enabled,
+                                onCheckedChange = { enabled -> mgr.setAccountEnabled(acc.id, enabled) }
+                            )
+                            Spacer(Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 val portStr = if (acc.port > 0) ":${acc.port}" else " (SRV)"
-                                Text("${acc.displayName.ifBlank { acc.username }} — ${acc.aor}", fontWeight = FontWeight.Medium)
-                                Text("${acc.transportLabel}$portStr • ${acc.regState}", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                                Text(
+                                    "${acc.displayName.ifBlank { acc.username }} — ${acc.aor}",
+                                    fontWeight = FontWeight.Medium
+                                )
+                                val stText = if (!acc.enabled) "Отключён" else acc.regState
+                                Text(
+                                    "${acc.transportLabel}$portStr • $encLbl • $stText",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF9AA4B2)
+                                )
+                            }
+                            IconButton(onClick = {
+                                editingAccount = acc
+                                showAccountDialog = true
+                            }) {
+                                Icon(Icons.Default.Edit, contentDescription = "Редактировать")
                             }
                             IconButton(onClick = { mgr.deleteAccount(acc.id) }) {
                                 Icon(Icons.Default.Delete, contentDescription = "Удалить")
@@ -1005,17 +1045,24 @@ fun SettingsScreen(mgr: SipCoreManager) {
         }
     }
 
-    if (showAddAcc) {
-        var disp by remember { mutableStateOf("") }
-        var user by remember { mutableStateOf("") }
-        var pass by remember { mutableStateOf("") }
-        var domain by remember { mutableStateOf("") }
-        var port by remember { mutableStateOf("0") }
-        var transport by remember { mutableIntStateOf(2) } // 2=TLS, 1=TCP, 0=UDP
+    if (showAccountDialog) {
+        val orig = editingAccount
+        var disp by remember(orig) { mutableStateOf(orig?.displayName ?: "") }
+        var user by remember(orig) { mutableStateOf(orig?.username ?: "") }
+        var authUser by remember(orig) { mutableStateOf(orig?.authUser ?: "") }
+        var pass by remember(orig) { mutableStateOf(orig?.password ?: "") }
+        var domain by remember(orig) { mutableStateOf(orig?.domain ?: "") }
+        var port by remember(orig) { mutableStateOf((orig?.port ?: 0).toString()) }
+        var transport by remember(orig) { mutableIntStateOf(orig?.transport ?: 2) } // 2=TLS, 1=TCP, 0=UDP
+        var encryption by remember(orig) { mutableIntStateOf(orig?.encryption ?: 2) } // 2=ZRTP, 1=SRTP, 3=DTLS, 0=None
+        var proxy by remember(orig) { mutableStateOf(orig?.outboundProxy ?: "") }
+        var stun by remember(orig) { mutableStateOf(orig?.stunServer ?: "") }
+        var ice by remember(orig) { mutableStateOf(orig?.iceEnabled ?: true) }
+        var enabled by remember(orig) { mutableStateOf(orig?.enabled ?: true) }
 
         AlertDialog(
-            onDismissRequest = { showAddAcc = false },
-            title = { Text("Новый SIP-аккаунт") },
+            onDismissRequest = { showAccountDialog = false },
+            title = { Text(if (orig != null) "Редактировать SIP-аккаунт" else "Новый SIP-аккаунт") },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1023,6 +1070,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                 ) {
                     OutlinedTextField(value = disp, onValueChange = { disp = it }, label = { Text("Имя") }, singleLine = true)
                     OutlinedTextField(value = user, onValueChange = { user = it }, label = { Text("SIP пользователь") }, singleLine = true)
+                    OutlinedTextField(value = authUser, onValueChange = { authUser = it }, label = { Text("Auth ID (опц.)") }, singleLine = true)
                     OutlinedTextField(value = pass, onValueChange = { pass = it }, label = { Text("Пароль") }, singleLine = true)
                     OutlinedTextField(value = domain, onValueChange = { domain = it }, label = { Text("SIP-домен / сервер") }, singleLine = true)
                     OutlinedTextField(
@@ -1031,6 +1079,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         label = { Text("Порт (0 = DNS SRV)") },
                         singleLine = true
                     )
+                    Text("Транспорт:", fontSize = 12.sp, color = Color(0xFF9AA4B2))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(2 to "TLS", 1 to "TCP", 0 to "UDP").forEach { (code, label) ->
                             if (transport == code) {
@@ -1040,6 +1089,29 @@ fun SettingsScreen(mgr: SipCoreManager) {
                             }
                         }
                     }
+                    Text("Шифрование медиа:", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(2 to "ZRTP", 1 to "SRTP", 3 to "DTLS", 0 to "Нет").forEach { (code, label) ->
+                            if (encryption == code) {
+                                Button(onClick = { encryption = code }) { Text(label) }
+                            } else {
+                                OutlinedButton(onClick = { encryption = code }) { Text(label) }
+                            }
+                        }
+                    }
+                    OutlinedTextField(value = proxy, onValueChange = { proxy = it }, label = { Text("Outbound Proxy (опц.)") }, singleLine = true)
+                    OutlinedTextField(value = stun, onValueChange = { stun = it }, label = { Text("STUN-сервер (опц.)") }, singleLine = true)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = ice, onCheckedChange = { ice = it })
+                        Text("ICE (обход NAT)")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = enabled, onCheckedChange = { enabled = it })
+                        Text("Аккаунт включён")
+                    }
                 }
             },
             confirmButton = {
@@ -1047,21 +1119,27 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     if (user.isNotBlank() && domain.isNotBlank()) {
                         mgr.saveAccount(
                             SipAccount(
+                                id = orig?.id ?: 0L,
                                 displayName = disp.trim(),
                                 username = user.trim(),
+                                authUser = authUser.trim(),
                                 password = pass,
                                 domain = domain.trim(),
                                 port = port.toIntOrNull() ?: 0,
                                 transport = transport,
-                                encryption = 2,
-                                isDefault = true
+                                outboundProxy = proxy.trim(),
+                                stunServer = stun.trim(),
+                                iceEnabled = ice,
+                                encryption = encryption,
+                                enabled = enabled,
+                                isDefault = orig?.isDefault ?: true
                             )
                         )
-                        showAddAcc = false
+                        showAccountDialog = false
                     }
                 }) { Text("Сохранить") }
             },
-            dismissButton = { TextButton(onClick = { showAddAcc = false }) { Text("Отмена") } }
+            dismissButton = { TextButton(onClick = { showAccountDialog = false }) { Text("Отмена") } }
         )
     }
 }
