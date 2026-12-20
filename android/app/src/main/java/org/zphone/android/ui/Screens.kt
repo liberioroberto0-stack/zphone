@@ -957,6 +957,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
     var opusBandwidth by remember { mutableIntStateOf(mgr.getOpusBandwidth()) }
     var opusFec by remember { mutableStateOf(mgr.getOpusFec()) }
     var opusDtx by remember { mutableStateOf(mgr.getOpusDtx()) }
+    var opusDred by remember { mutableStateOf(mgr.getOpusDred()) }
     var audioCodecs by remember { mutableStateOf(mgr.getCodecs(false)) }
     var videoCodecs by remember { mutableStateOf(mgr.getCodecs(true)) }
 
@@ -1175,7 +1176,32 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         checked = opusDtx,
                         onCheckedChange = {
                             opusDtx = it
-                            mgr.setOpusParams(opusBandwidth, opusFec, opusDtx)
+                            mgr.setOpusParams(opusBandwidth, opusFec, opusDtx, opusDred)
+                        }
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("DRED (usedred=1)", fontSize = 13.sp)
+                        Text(
+                            if (BuildConfig.OPUS_DRED_SUPPORTED)
+                                "Глубокое восстановление потерь (libopus 1.6.1)"
+                            else
+                                "Доступно только в спецсборке с libopus 1.6.1",
+                            fontSize = 11.sp,
+                            color = Color(0xFF9AA4B2)
+                        )
+                    }
+                    Switch(
+                        checked = opusDred,
+                        enabled = BuildConfig.OPUS_DRED_SUPPORTED,
+                        onCheckedChange = {
+                            opusDred = it
+                            mgr.setOpusParams(opusBandwidth, opusFec, opusDtx, opusDred)
                         }
                     )
                 }
@@ -1287,6 +1313,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                 Text("Версия: v$currentVersion", fontSize = 13.sp, color = Color(0xFFD0D7E2))
                 Text("Дата сборки: ${BuildConfig.BUILD_DATE}", fontSize = 13.sp, color = Color(0xFFD0D7E2))
                 Text("Создатель: ${BuildConfig.APP_AUTHOR}", fontSize = 13.sp, color = Color(0xFFD0D7E2))
+                Text("Кодек Opus: ${BuildConfig.OPUS_BUILD_INFO}", fontSize = 13.sp, color = Color(0xFFD0D7E2))
                 Spacer(Modifier.height(2.dp))
                 OutlinedButton(onClick = {
                     ctx.startActivity(

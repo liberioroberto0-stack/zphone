@@ -8,6 +8,9 @@ android {
     namespace = "org.zphone.android"
     compileSdk = 35
 
+    val customOpusAar = file("libs/linphone-sdk-android-opus161.aar")
+    val useOpus161 = (project.findProperty("useOpus161")?.toString() == "true") || customOpusAar.exists()
+
     defaultConfig {
         applicationId = "org.zphone.android"
         minSdk = 26
@@ -17,6 +20,12 @@ android {
 
         buildConfigField("String", "BUILD_DATE", "\"20.12.2026\"")
         buildConfigField("String", "APP_AUTHOR", "\"Halt\"")
+        buildConfigField("boolean", "OPUS_DRED_SUPPORTED", if (useOpus161) "true" else "false")
+        buildConfigField(
+            "String",
+            "OPUS_BUILD_INFO",
+            if (useOpus161) "\"libopus 1.6.1 (DRED)\"" else "\"Стандартный (linphone-sdk 5.3.60)\""
+        )
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -68,7 +77,12 @@ android {
 }
 
 dependencies {
-    implementation("org.linphone:linphone-sdk-android:5.3.60")
+    val customOpusAar = file("libs/linphone-sdk-android-opus161.aar")
+    if (customOpusAar.exists()) {
+        implementation(files(customOpusAar))
+    } else {
+        implementation("org.linphone:linphone-sdk-android:5.3.60")
+    }
 
     implementation(platform("androidx.compose:compose-bom:2024.10.01"))
     implementation("androidx.core:core-ktx:1.13.1")

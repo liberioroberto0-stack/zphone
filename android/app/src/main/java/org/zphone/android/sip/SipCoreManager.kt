@@ -18,6 +18,7 @@ import org.linphone.core.MediaEncryption
 import org.linphone.core.Reason
 import org.linphone.core.RegistrationState
 import org.linphone.core.TransportType
+import org.zphone.android.BuildConfig
 import org.zphone.android.data.ActiveCallUi
 import org.zphone.android.data.CallRecord
 import org.zphone.android.data.CallStatsUi
@@ -667,17 +668,28 @@ class SipCoreManager(private val appContext: Context) {
         core?.downloadPtime = getDownloadPtime()
     }
 
-    // Opus settings: bandwidth (0=Auto, 8000=NB, 16000=WB, 24000=SWB, 48000=FB), FEC, DTX
+    // Opus settings: bandwidth (0=Auto, 8000=NB, 16000=WB, 24000=SWB, 48000=FB), FEC, DTX, DRED (libopus 1.6.1)
     fun getOpusBandwidth(): Int = db.getSetting("opus_bandwidth", "0").toIntOrNull() ?: 0
 
     fun getOpusFec(): Boolean = db.getSetting("opus_fec", "1") == "1"
 
     fun getOpusDtx(): Boolean = db.getSetting("opus_dtx", "0") == "1"
 
-    fun setOpusParams(bandwidthHz: Int, useFec: Boolean, useDtx: Boolean) {
+    fun getOpusDred(): Boolean =
+        BuildConfig.OPUS_DRED_SUPPORTED && db.getSetting("opus_dred", "1") == "1"
+
+    fun setOpusParams(
+        bandwidthHz: Int,
+        useFec: Boolean,
+        useDtx: Boolean,
+        useDred: Boolean = getOpusDred()
+    ) {
         db.setSetting("opus_bandwidth", bandwidthHz.toString())
         db.setSetting("opus_fec", if (useFec) "1" else "0")
         db.setSetting("opus_dtx", if (useDtx) "1" else "0")
+        if (BuildConfig.OPUS_DRED_SUPPORTED) {
+            db.setSetting("opus_dred", if (useDred) "1" else "0")
+        }
         applySavedOpusParams()
     }
 
@@ -687,6 +699,13 @@ class SipCoreManager(private val appContext: Context) {
         val fec = if (getOpusFec()) 1 else 0
         val dtx = if (getOpusDtx()) 1 else 0
         val parts = mutableListOf("useinbandfec=$fec", "usedtx=$dtx")
+        if (BuildConfig.OPUS_DRED_SUPPORTED) {
+            val dred = if (getOpusDred()) 1 else 0
+            parts.add("usedred=$dred")
+            if (dred == 1) {
+                parts.add("dred_duration=10")
+            }
+        }
         if (bw > 0) {
             parts.add("maxplaybackrate=$bw")
             parts.add("sprop-maxcapturerate=$bw")

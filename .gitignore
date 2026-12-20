@@ -16,4 +16,5 @@ engine/build/
 android/.gradle/
 android/build/
 android/app/build/
+android/app/libs/*.aar
 android/local.properties

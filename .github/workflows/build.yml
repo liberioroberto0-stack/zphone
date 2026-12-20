@@ -5,6 +5,12 @@ on:
     branches: [ main, master ]
     tags: [ 'v*' ]
   workflow_dispatch:
+    inputs:
+      use_opus_161:
+        description: "Build special Android APK with custom libopus 1.6.1 + DRED SDK"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -100,13 +106,31 @@ jobs:
         with:
           gradle-version: 8.10.2
 
+      - name: Download custom Android SDK (libopus 1.6.1 + DRED) for special builds
+        if: ${{ inputs.use_opus_161 == true || contains(github.ref, '-opus161') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p android/app/libs
+          gh release download android-sdk-opus161 \
+            --pattern "linphone-sdk-android-opus161.aar" \
+            --dir android/app/libs \
+            --clobber
+          ls -lh android/app/libs/linphone-sdk-android-opus161.aar
+
       - name: Build Android APK
         working-directory: android
         run: |
-          gradle assembleRelease --no-daemon
+          EXTRA_ARGS=""
+          SUFFIX=""
+          if [ -f "app/libs/linphone-sdk-android-opus161.aar" ]; then
+            EXTRA_ARGS="-PuseOpus161=true"
+            SUFFIX="-opus161"
+          fi
+          gradle assembleRelease $EXTRA_ARGS --no-daemon
           mkdir -p ../dist
           VER=$(grep -oP '(?<=versionName = ")[^"]+' app/build.gradle.kts)
-          cp app/build/outputs/apk/release/app-release.apk "../dist/ZPhone-${VER}-android.apk"
+          cp app/build/outputs/apk/release/app-release.apk "../dist/ZPhone-${VER}${SUFFIX}-android.apk"
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
