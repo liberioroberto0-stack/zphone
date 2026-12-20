@@ -82,17 +82,13 @@ jobs:
 
       - name: Configure and build linphone-sdk-android AAR
         run: |
-          mkdir -p linphone-sdk/build
-          cd linphone-sdk/build
-          cmake .. \
-            -DLINPHONESDK_PLATFORM=Android \
+          cd linphone-sdk
+          cmake --preset=android-sdk -B build \
             -DLINPHONESDK_ANDROID_ARCHS="${{ inputs.android_archs || 'arm64,armv7' }}" \
             -DCMAKE_BUILD_TYPE=Release \
             -DENABLE_OPUS=ON \
-            -DENABLE_UNIT_TESTS=OFF \
-            -DENABLE_TESTS_COMPONENT=OFF \
             -DENABLE_DOC=OFF
-          cmake --build . --parallel "$(nproc)"
+          cmake --build build --parallel "$(nproc)"
 
       - name: Collect built AAR
         run: |
