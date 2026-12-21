@@ -74,11 +74,12 @@ def patch_msopus_c(msopus_path: Path) -> None:
         print(f"[OK] {msopus_path} already patched")
         return
 
-    # 1. Add usedred & dred_duration fields to OpusEncData
+    # 1. Add usedred, dred_duration, voip_mode & live RTCP poll state to OpusEncData
     txt = replace_once(
         txt,
         "\tint usedtx;\n\tbool_t ptime_set;\n",
-        "\tint usedtx;\n\tint usedred;\n\tint dred_duration;\n\tbool_t ptime_set;\n",
+        "\tint usedtx;\n\tint usedred;\n\tint dred_duration;\n\tint voip_mode;\n"
+        "\tunsigned int rtcp_poll_cnt;\n\tint last_live_loss;\n\tint last_live_dred;\n\tbool_t ptime_set;\n",
         "OpusEncData fields",
     )
 
@@ -92,29 +93,74 @@ def patch_msopus_c(msopus_path: Path) -> None:
         "ms_opus_enc_set_dred declaration",
     )
 
-    # 3. Initialize usedred & dred_duration in ms_opus_enc_init
+    # 3. Initialize usedred, dred_duration & voip_mode in ms_opus_enc_init
     txt = replace_once(
         txt,
         "\td->usedtx = 0;\n",
-        "\td->usedtx = 0;\n\td->usedred = 0;\n\td->dred_duration = 10;\n",
+        "\td->usedtx = 0;\n\td->usedred = 0;\n\td->dred_duration = 10;\n\td->voip_mode = 1;\n"
+        "\td->rtcp_poll_cnt = 0;\n\td->last_live_loss = -1;\n\td->last_live_dred = -1;\n",
         "ms_opus_enc_init",
     )
 
-    # 4. Call ms_opus_enc_set_dred in ms_opus_enc_preprocess
+    # 3b. Select OPUS_APPLICATION_VOIP (SILK voice) vs OPUS_APPLICATION_AUDIO before encoder_create
+    txt = replace_once(
+        txt,
+        "\t/* create the encoder */\n"
+        "\td->state = opus_encoder_create(d->samplerate, d->channels, d->application, &error);\n",
+        "\t/* create the encoder (VOIP/SILK vs AUDIO) */\n"
+        "\td->application = d->voip_mode ? OPUS_APPLICATION_VOIP : OPUS_APPLICATION_AUDIO;\n"
+        "\td->state = opus_encoder_create(d->samplerate, d->channels, d->application, &error);\n",
+        "ms_opus_enc_preprocess application",
+    )
+
+    # 4. Call ms_opus_enc_set_dred & OPUS_SIGNAL_VOICE in ms_opus_enc_preprocess
     txt = replace_once(
         txt,
         "\tms_opus_enc_set_dtx(f);\n",
-        "\tms_opus_enc_set_dtx(f);\n\tms_opus_enc_set_dred(f);\n",
+        "\tms_opus_enc_set_dtx(f);\n\tms_opus_enc_set_dred(f);\n"
+        "\tif (d->state && d->voip_mode) {\n"
+        "\t\topus_encoder_ctl(d->state, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));\n"
+        "\t}\n",
         "ms_opus_enc_preprocess",
     )
 
-    # 5. Ensure output frame buffer has enough room for DRED redundancy payload
+    # 5. Ensure output frame buffer has enough room for DRED + live RTCP updates (~1Hz)
     txt = replace_once(
         txt,
         "\tmax_frame_byte_size = MAX_BYTES_PER_MS * ptime / frame_count;\n",
         "\tmax_frame_byte_size = MAX_BYTES_PER_MS * ptime / frame_count;\n"
-        "\tif (d->usedred && max_frame_byte_size < 1500) max_frame_byte_size = 1500;\n",
-        "ms_opus_enc_process buffer size",
+        "\tif (d->usedred && max_frame_byte_size < 1500) max_frame_byte_size = 1500;\n"
+        "\tif (d->state && (++d->rtcp_poll_cnt % 50) == 0) {\n"
+        "#ifndef MS2_WINDOWS_UNIVERSAL\n"
+        "\t\tconst char *ev_loss = getenv(\"ZPHONE_LIVE_OPUS_LOSS\");\n"
+        "\t\tif (ev_loss && ev_loss[0]) {\n"
+        "\t\t\tint lv = atoi(ev_loss);\n"
+        "\t\t\tif (lv < 0) lv = 0;\n"
+        "\t\t\tif (lv > 100) lv = 100;\n"
+        "\t\t\tif (lv != d->last_live_loss) {\n"
+        "\t\t\t\td->last_live_loss = lv;\n"
+        "\t\t\t\td->packetlosspercentage = lv;\n"
+        "\t\t\t\topus_encoder_ctl(d->state, OPUS_SET_PACKET_LOSS_PERC(lv));\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "#ifdef OPUS_SET_DRED_DURATION\n"
+        "\t\tif (d->usedred) {\n"
+        "\t\t\tconst char *ev_dred = getenv(\"ZPHONE_LIVE_DRED_DUR\");\n"
+        "\t\t\tif (ev_dred && ev_dred[0]) {\n"
+        "\t\t\t\tint ld = atoi(ev_dred);\n"
+        "\t\t\t\tif (ld < 0) ld = 0;\n"
+        "\t\t\t\tif (ld > 104) ld = 104;\n"
+        "\t\t\t\tif (ld != d->last_live_dred) {\n"
+        "\t\t\t\t\td->last_live_dred = ld;\n"
+        "\t\t\t\t\td->dred_duration = ld;\n"
+        "\t\t\t\t\topus_encoder_ctl(d->state, OPUS_SET_DRED_DURATION(ld));\n"
+        "\t\t\t\t}\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "#endif\n"
+        "#endif\n"
+        "\t}\n",
+        "ms_opus_enc_process buffer size and live RTCP",
     )
 
     # 6. Implement ms_opus_enc_set_dred right after ms_opus_enc_set_dtx
@@ -167,6 +213,9 @@ def patch_msopus_c(msopus_path: Path) -> None:
         '\tif (fmtp_get_value(fmtp, "dred_duration", buf, sizeof(buf))) {\n'
         '\t\tint dur = atoi(buf);\n'
         '\t\tif (dur >= 0 && dur <= 104) d->dred_duration = dur;\n'
+        '\t}\n'
+        '\tif (fmtp_get_value(fmtp, "opus_voip", buf, sizeof(buf))) {\n'
+        '\t\td->voip_mode = atoi(buf) != 0 ? 1 : 0;\n'
         '\t}\n',
         "ms_opus_enc_add_fmtp",
     )

@@ -524,39 +524,52 @@ class SettingsDialogQt(QDialog):
         self.opus_bw_combo.currentIndexChanged.connect(self._on_opus_changed)
         opus_form.addRow("Полоса Opus:", self.opus_bw_combo)
 
-        self.opus_br_combo = QComboBox()
-        for i, (val, lbl) in enumerate(OPUS_BITRATE_OPTIONS):
-            self.opus_br_combo.addItem(lbl, val)
-            if val == opus_s["bitrate_kbps"]:
-                self.opus_br_combo.setCurrentIndex(i)
-        self.opus_br_combo.currentIndexChanged.connect(self._on_opus_changed)
-        opus_form.addRow("Битрейт (OPUS_SET_BITRATE):", self.opus_br_combo)
+        self.opus_br_spin = QSpinBox()
+        self.opus_br_spin.setRange(0, 510)
+        self.opus_br_spin.setSpecialValueText("0 (авто)")
+        self.opus_br_spin.setValue(opus_s["bitrate_kbps"])
+        self.opus_br_spin.valueChanged.connect(self._on_opus_changed)
+        opus_form.addRow("Битрейт (6–510 кбит/с, 0=авто):", self.opus_br_spin)
 
-        self.opus_loss_combo = QComboBox()
-        for i, perc in enumerate(OPUS_LOSS_OPTIONS):
-            self.opus_loss_combo.addItem(f"{perc}%", perc)
-            if perc == opus_s["packet_loss_perc"]:
-                self.opus_loss_combo.setCurrentIndex(i)
-        self.opus_loss_combo.currentIndexChanged.connect(self._on_opus_changed)
-        opus_form.addRow("Ожидаемые потери (PACKET_LOSS_PERC):", self.opus_loss_combo)
+        self.opus_loss_spin = QSpinBox()
+        self.opus_loss_spin.setRange(0, 100)
+        self.opus_loss_spin.setSuffix("%")
+        self.opus_loss_spin.setValue(opus_s["packet_loss_perc"])
+        self.opus_loss_spin.valueChanged.connect(self._on_opus_changed)
+        opus_form.addRow("Ожидаемые потери (0–100%):", self.opus_loss_spin)
 
-        self.opus_cplx_combo = QComboBox()
-        for i, (val, lbl) in enumerate(OPUS_COMPLEXITY_OPTIONS):
-            self.opus_cplx_combo.addItem(lbl, val)
-            if val == opus_s["complexity"]:
-                self.opus_cplx_combo.setCurrentIndex(i)
-        self.opus_cplx_combo.currentIndexChanged.connect(self._on_opus_changed)
-        opus_form.addRow("Сложность (OPUS_SET_COMPLEXITY):", self.opus_cplx_combo)
+        self.opus_cplx_spin = QSpinBox()
+        self.opus_cplx_spin.setRange(0, 10)
+        self.opus_cplx_spin.setSpecialValueText("0 (авто)")
+        self.opus_cplx_spin.setValue(opus_s["complexity"] if opus_s["complexity"] > 0 else 0)
+        self.opus_cplx_spin.valueChanged.connect(self._on_opus_changed)
+        opus_form.addRow("Сложность (1–10, 0=авто):", self.opus_cplx_spin)
 
-        self.opus_dred_dur_combo = QComboBox()
-        for i, ms in enumerate(OPUS_DRED_DUR_OPTIONS):
-            self.opus_dred_dur_combo.addItem(f"{ms} мс", ms)
-            if ms == opus_s["dred_duration_ms"]:
-                self.opus_dred_dur_combo.setCurrentIndex(i)
-        self.opus_dred_dur_combo.setEnabled(has_dred and opus_s["dred"])
-        self.opus_dred_dur_combo.currentIndexChanged.connect(self._on_opus_changed)
-        opus_form.addRow("Глубина DRED (DRED_DURATION):", self.opus_dred_dur_combo)
+        self.opus_dred_dur_spin = QSpinBox()
+        self.opus_dred_dur_spin.setRange(10, 1040)
+        self.opus_dred_dur_spin.setSingleStep(10)
+        self.opus_dred_dur_spin.setSuffix(" мс")
+        self.opus_dred_dur_spin.setValue(opus_s["dred_duration_ms"])
+        self.opus_dred_dur_spin.setEnabled(has_dred and opus_s["dred"])
+        self.opus_dred_dur_spin.valueChanged.connect(self._on_opus_changed)
+        opus_form.addRow("Глубина DRED (10–1040 мс):", self.opus_dred_dur_spin)
         lay.addLayout(opus_form)
+
+        self.opus_voip_cb = QCheckBox("Режим VoIP / SILK (OPUS_APPLICATION_VOIP) — приоритет голоса")
+        self.opus_voip_cb.setChecked(opus_s["voip_mode"])
+        self.opus_voip_cb.toggled.connect(self._on_opus_changed)
+        lay.addWidget(self.opus_voip_cb)
+
+        self.opus_auto_loss_cb = QCheckBox("Автоподстройка потерь (OPUS_SET_PACKET_LOSS_PERC) по RTCP")
+        self.opus_auto_loss_cb.setChecked(opus_s["auto_loss"])
+        self.opus_auto_loss_cb.toggled.connect(self._on_opus_changed)
+        lay.addWidget(self.opus_auto_loss_cb)
+
+        self.opus_dyn_dred_cb = QCheckBox("Динамическая подстройка DRED (OPUS_SET_DRED_DURATION) по RTCP")
+        self.opus_dyn_dred_cb.setChecked(opus_s["dynamic_dred"])
+        self.opus_dyn_dred_cb.setEnabled(has_dred and opus_s["dred"])
+        self.opus_dyn_dred_cb.toggled.connect(self._on_opus_changed)
+        lay.addWidget(self.opus_dyn_dred_cb)
 
         self.opus_fec_cb = QCheckBox("FEC (useinbandfec=1) — коррекция потерь пакетов")
         self.opus_fec_cb.setChecked(opus_s["fec"])
@@ -635,12 +648,13 @@ class SettingsDialogQt(QDialog):
 
     def _on_opus_changed(self) -> None:
         bw = int(self.opus_bw_combo.currentData() or 0)
-        br = int(self.opus_br_combo.currentData() or 0)
-        loss = int(self.opus_loss_combo.currentData() if self.opus_loss_combo.currentData() is not None else 10)
-        cplx = int(self.opus_cplx_combo.currentData() if self.opus_cplx_combo.currentData() is not None else -1)
+        br = int(self.opus_br_spin.value())
+        loss = int(self.opus_loss_spin.value())
+        cplx = int(self.opus_cplx_spin.value())
         dred = self.opus_dred_cb.isChecked()
-        dred_ms = int(self.opus_dred_dur_combo.currentData() or 100)
-        self.opus_dred_dur_combo.setEnabled(self.controller.has_opus_dred() and dred)
+        dred_ms = int(self.opus_dred_dur_spin.value())
+        self.opus_dred_dur_spin.setEnabled(self.controller.has_opus_dred() and dred)
+        self.opus_dyn_dred_cb.setEnabled(self.controller.has_opus_dred() and dred)
         self.controller.set_opus_params(
             bw,
             self.opus_fec_cb.isChecked(),
@@ -649,7 +663,10 @@ class SettingsDialogQt(QDialog):
             dred_duration_ms=dred_ms,
             bitrate_kbps=br,
             packet_loss_perc=loss,
-            complexity=cplx,
+            complexity=cplx if cplx > 0 else -1,
+            voip_mode=self.opus_voip_cb.isChecked(),
+            dynamic_dred=self.opus_dyn_dred_cb.isChecked(),
+            auto_loss=self.opus_auto_loss_cb.isChecked(),
         )
 
     # Tab 4: Security & General

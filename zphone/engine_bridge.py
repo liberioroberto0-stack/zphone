@@ -1302,6 +1302,9 @@ class PhoneController:
         bitrate = max(0, min(510, int(self.storage.get_setting("opus_bitrate_kbps", "0") or "0")))
         loss = max(0, min(100, int(self.storage.get_setting("opus_packet_loss_perc", "10") or "10")))
         cplx = max(-1, min(10, int(self.storage.get_setting("opus_complexity", "-1") or "-1")))
+        voip = self.storage.get_setting("opus_voip_mode", "1") == "1"
+        dyn_dred = self.has_opus_dred() and self.storage.get_setting("opus_dynamic_dred", "0") == "1"
+        auto_loss = self.storage.get_setting("opus_auto_loss", "0") == "1"
         return {
             "bandwidth": bw,
             "fec": fec,
@@ -1311,6 +1314,9 @@ class PhoneController:
             "bitrate_kbps": bitrate,
             "packet_loss_perc": loss,
             "complexity": cplx,
+            "voip_mode": voip,
+            "dynamic_dred": dyn_dred,
+            "auto_loss": auto_loss,
         }
 
     def set_opus_params(
@@ -1323,14 +1329,22 @@ class PhoneController:
         bitrate_kbps: Optional[int] = None,
         packet_loss_perc: Optional[int] = None,
         complexity: Optional[int] = None,
+        voip_mode: Optional[bool] = None,
+        dynamic_dred: Optional[bool] = None,
+        auto_loss: Optional[bool] = None,
     ) -> None:
         cur = self.get_opus_settings()
         bw = max(0, int(max_rate_hz))
         dred = cur["dred"] if use_dred is None else bool(use_dred)
         dred_ms = cur["dred_duration_ms"] if dred_duration_ms is None else max(10, min(1040, int(dred_duration_ms)))
-        br = cur["bitrate_kbps"] if bitrate_kbps is None else max(0, min(510, int(bitrate_kbps)))
+        br_raw = cur["bitrate_kbps"] if bitrate_kbps is None else int(bitrate_kbps)
+        br = 0 if br_raw <= 0 else max(6, min(510, br_raw))
         loss = cur["packet_loss_perc"] if packet_loss_perc is None else max(0, min(100, int(packet_loss_perc)))
-        cplx = cur["complexity"] if complexity is None else max(-1, min(10, int(complexity)))
+        cplx_raw = cur["complexity"] if complexity is None else int(complexity)
+        cplx = -1 if cplx_raw <= 0 else max(1, min(10, cplx_raw))
+        voip = cur["voip_mode"] if voip_mode is None else bool(voip_mode)
+        dyn_d = cur["dynamic_dred"] if dynamic_dred is None else bool(dynamic_dred)
+        a_loss = cur["auto_loss"] if auto_loss is None else bool(auto_loss)
 
         self.storage.set_setting("opus_bandwidth", str(bw))
         self.storage.set_setting("opus_fec", "1" if use_fec else "0")
@@ -1338,11 +1352,14 @@ class PhoneController:
         self.storage.set_setting("opus_bitrate_kbps", str(br))
         self.storage.set_setting("opus_packet_loss_perc", str(loss))
         self.storage.set_setting("opus_complexity", str(cplx))
+        self.storage.set_setting("opus_voip_mode", "1" if voip else "0")
+        self.storage.set_setting("opus_auto_loss", "1" if a_loss else "0")
         if self.has_opus_dred():
             self.storage.set_setting("opus_dred", "1" if dred else "0")
             self.storage.set_setting("opus_dred_duration_ms", str(dred_ms))
+            self.storage.set_setting("opus_dynamic_dred", "1" if dyn_d else "0")
 
-        if 0 <= cplx <= 10:
+        if 1 <= cplx <= 10:
             os.environ["MS2_OPUS_COMPLEXITY"] = str(cplx)
         else:
             os.environ.pop("MS2_OPUS_COMPLEXITY", None)
@@ -1708,6 +1725,27 @@ class PhoneController:
             call.cipher_algo = cipher_algo
         if key_agreement:
             call.key_agreement = key_agreement
+        # Live RTCP-based dynamic adjustment for Opus packet loss % and DRED duration
+        opus_s = self.get_opus_settings()
+        if opus_s["auto_loss"]:
+            lv = max(0, min(100, int(loss_rate) + (3 if loss_rate > 0.5 else 0)))
+            os.environ["ZPHONE_LIVE_OPUS_LOSS"] = str(lv)
+        else:
+            os.environ.pop("ZPHONE_LIVE_OPUS_LOSS", None)
+        if opus_s["dred"] and opus_s["dynamic_dred"]:
+            if loss_rate < 1.0:
+                ld = 10
+            elif loss_rate < 5.0:
+                ld = 20
+            elif loss_rate < 15.0:
+                ld = 40
+            elif loss_rate < 30.0:
+                ld = 60
+            else:
+                ld = 100
+            os.environ["ZPHONE_LIVE_DRED_DUR"] = str(ld)
+        else:
+            os.environ.pop("ZPHONE_LIVE_DRED_DUR", None)
         self.emit("call_stats_updated", call)
 
     def _handle_message_received(

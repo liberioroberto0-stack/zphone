@@ -88,6 +88,60 @@ class SipCoreManager(private val appContext: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var limitTimerRunnable: Runnable? = null
     private var limitedCallId: String? = null
+    private var rtcpAdaptiveRunnable: Runnable? = null
+
+    private fun startRtcpAdaptiveLoop(call: Call) {
+        stopRtcpAdaptiveLoop()
+        if (!getOpusAutoLoss() && !getOpusDynamicDred()) return
+        val tick = object : Runnable {
+            override fun run() {
+                val cur = core?.currentCall ?: core?.calls?.firstOrNull()
+                if (cur == null || (cur.state != Call.State.StreamsRunning && cur.state != Call.State.Connected)) {
+                    stopRtcpAdaptiveLoop()
+                    return
+                }
+                val txLoss = try {
+                    cur.audioStats?.senderLossRate ?: 0f
+                } catch (_: Exception) {
+                    0f
+                }
+                try {
+                    if (getOpusAutoLoss()) {
+                        val targetLoss = (txLoss.toInt() + if (txLoss > 0.5f) 3 else 0).coerceIn(0, 100)
+                        Os.setenv("ZPHONE_LIVE_OPUS_LOSS", targetLoss.toString(), true)
+                    } else {
+                        Os.unsetenv("ZPHONE_LIVE_OPUS_LOSS")
+                    }
+                    if (BuildConfig.OPUS_DRED_SUPPORTED && getOpusDred() && getOpusDynamicDred()) {
+                        val targetDur10 = when {
+                            txLoss < 1f -> 10
+                            txLoss < 5f -> 20
+                            txLoss < 15f -> 40
+                            txLoss < 30f -> 60
+                            else -> 100
+                        }
+                        Os.setenv("ZPHONE_LIVE_DRED_DUR", targetDur10.toString(), true)
+                    } else {
+                        Os.unsetenv("ZPHONE_LIVE_DRED_DUR")
+                    }
+                } catch (_: Exception) {
+                }
+                mainHandler.postDelayed(this, 2000L)
+            }
+        }
+        rtcpAdaptiveRunnable = tick
+        mainHandler.postDelayed(tick, 1500L)
+    }
+
+    private fun stopRtcpAdaptiveLoop() {
+        rtcpAdaptiveRunnable?.let { mainHandler.removeCallbacks(it) }
+        rtcpAdaptiveRunnable = null
+        try {
+            Os.unsetenv("ZPHONE_LIVE_OPUS_LOSS")
+            Os.unsetenv("ZPHONE_LIVE_DRED_DUR")
+        } catch (_: Exception) {
+        }
+    }
 
     private val audioManager: AudioManager by lazy {
         appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -324,6 +378,9 @@ class SipCoreManager(private val appContext: Context) {
                     callConnectedAt[cid] = System.currentTimeMillis() / 1000L
                     routeAudioForCall(call, speakerRequested)
                 }
+                if (state == Call.State.StreamsRunning && isCallUsingOpus(call)) {
+                    startRtcpAdaptiveLoop(call)
+                }
                 if (isCallUsingOpus(call) && getOpusDred()) {
                     startCallLimitTimerIfNeeded(call, cid)
                 } else if (state == Call.State.StreamsRunning && limitedCallId == cid) {
@@ -373,6 +430,7 @@ class SipCoreManager(private val appContext: Context) {
                 }
                 if (core.callsNb == 0) {
                     stopCallLimitTimer()
+                    stopRtcpAdaptiveLoop()
                     releaseCallAudioFocus()
                     _activeCall.value = null
                     _incomingCall.value = null
@@ -920,6 +978,13 @@ class SipCoreManager(private val appContext: Context) {
 
     fun getOpusStereo(): Boolean = db.getSetting("opus_stereo", "0") == "1"
 
+    fun getOpusVoipMode(): Boolean = db.getSetting("opus_voip_mode", "1") == "1"
+
+    fun getOpusDynamicDred(): Boolean =
+        BuildConfig.OPUS_DRED_SUPPORTED && db.getSetting("opus_dynamic_dred", "0") == "1"
+
+    fun getOpusAutoLoss(): Boolean = db.getSetting("opus_auto_loss", "0") == "1"
+
     fun setOpusParams(
         bandwidthHz: Int,
         useFec: Boolean,
@@ -930,7 +995,10 @@ class SipCoreManager(private val appContext: Context) {
         packetLossPerc: Int = getOpusPacketLossPerc(),
         complexity: Int = getOpusComplexity(),
         useCbr: Boolean = getOpusCbr(),
-        useStereo: Boolean = getOpusStereo()
+        useStereo: Boolean = getOpusStereo(),
+        voipMode: Boolean = getOpusVoipMode(),
+        dynamicDred: Boolean = getOpusDynamicDred(),
+        autoLoss: Boolean = getOpusAutoLoss()
     ) {
         val normBr = if (bitrateKbps <= 0) 0 else bitrateKbps.coerceIn(6, 510)
         val normCplx = if (complexity <= 0) -1 else complexity.coerceIn(1, 10)
@@ -942,9 +1010,12 @@ class SipCoreManager(private val appContext: Context) {
         db.setSetting("opus_complexity", normCplx.toString())
         db.setSetting("opus_cbr", if (useCbr) "1" else "0")
         db.setSetting("opus_stereo", if (useStereo) "1" else "0")
+        db.setSetting("opus_voip_mode", if (voipMode) "1" else "0")
+        db.setSetting("opus_auto_loss", if (autoLoss) "1" else "0")
         if (BuildConfig.OPUS_DRED_SUPPORTED) {
             db.setSetting("opus_dred", if (useDred) "1" else "0")
             db.setSetting("opus_dred_duration_ms", dredDurationMs.coerceIn(10, 1040).toString())
+            db.setSetting("opus_dynamic_dred", if (dynamicDred) "1" else "0")
         }
         applySavedOpusParams()
     }
@@ -959,6 +1030,7 @@ class SipCoreManager(private val appContext: Context) {
         val complexity = getOpusComplexity()
         val cbr = if (getOpusCbr()) 1 else 0
         val stereo = if (getOpusStereo()) 1 else 0
+        val voip = if (getOpusVoipMode()) 1 else 0
 
         try {
             if (complexity in 1..10) {
@@ -975,6 +1047,7 @@ class SipCoreManager(private val appContext: Context) {
             "cbr=$cbr",
             "stereo=$stereo",
             "sprop-stereo=$stereo",
+            "opus_voip=$voip",
             "packetlosspercentage=$lossPerc"
         )
         if (bitrateKbps > 0) {

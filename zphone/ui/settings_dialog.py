@@ -520,32 +520,42 @@ class SettingsDialog(Adw.PreferencesWindow):
         self.opus_bw_row.connect("notify::selected", self._on_opus_changed)
         opus_grp.add(self.opus_bw_row)
 
-        self.opus_br_row = Adw.ComboRow(
-            title="Битрейт (OPUS_SET_BITRATE)",
-            model=Gtk.StringList.new([lbl for _v, lbl in OPUS_BITRATE_OPTIONS]),
-        )
-        br_idx = next((i for i, (v, _) in enumerate(OPUS_BITRATE_OPTIONS) if v == opus_s["bitrate_kbps"]), 0)
-        self.opus_br_row.set_selected(br_idx)
-        self.opus_br_row.connect("notify::selected", self._on_opus_changed)
+        self.opus_br_row = Adw.SpinRow.new_with_range(0, 510, 1)
+        self.opus_br_row.set_title("Битрейт (OPUS_SET_BITRATE, кбит/с)")
+        self.opus_br_row.set_subtitle("0 — авто, либо произвольно 6–510 кбит/с")
+        self.opus_br_row.set_value(opus_s["bitrate_kbps"])
+        self.opus_br_row.connect("notify::value", self._on_opus_changed)
         opus_grp.add(self.opus_br_row)
 
-        self.opus_loss_row = Adw.ComboRow(
-            title="Ожидаемые потери (OPUS_SET_PACKET_LOSS_PERC)",
-            model=Gtk.StringList.new([f"{p}%" for p in OPUS_LOSS_OPTIONS]),
-        )
-        loss_idx = next((i for i, p in enumerate(OPUS_LOSS_OPTIONS) if p == opus_s["packet_loss_perc"]), 2)
-        self.opus_loss_row.set_selected(loss_idx)
-        self.opus_loss_row.connect("notify::selected", self._on_opus_changed)
+        self.opus_loss_row = Adw.SpinRow.new_with_range(0, 100, 1)
+        self.opus_loss_row.set_title("Ожидаемые потери (OPUS_SET_PACKET_LOSS_PERC, %)")
+        self.opus_loss_row.set_subtitle("Произвольно 0–100%")
+        self.opus_loss_row.set_value(opus_s["packet_loss_perc"])
+        self.opus_loss_row.connect("notify::value", self._on_opus_changed)
         opus_grp.add(self.opus_loss_row)
 
-        self.opus_cplx_row = Adw.ComboRow(
-            title="Сложность энкодера (OPUS_SET_COMPLEXITY)",
-            model=Gtk.StringList.new([lbl for _v, lbl in OPUS_COMPLEXITY_OPTIONS]),
+        self.opus_auto_loss_row = Adw.SwitchRow(
+            title="Автоподстройка потерь по RTCP",
+            subtitle="Меняет OPUS_SET_PACKET_LOSS_PERC на лету по RTCP RR/XR",
+            active=opus_s["auto_loss"],
         )
-        cplx_idx = next((i for i, (v, _) in enumerate(OPUS_COMPLEXITY_OPTIONS) if v == opus_s["complexity"]), 0)
-        self.opus_cplx_row.set_selected(cplx_idx)
-        self.opus_cplx_row.connect("notify::selected", self._on_opus_changed)
+        self.opus_auto_loss_row.connect("notify::active", self._on_opus_changed)
+        opus_grp.add(self.opus_auto_loss_row)
+
+        self.opus_cplx_row = Adw.SpinRow.new_with_range(0, 10, 1)
+        self.opus_cplx_row.set_title("Сложность энкодера (OPUS_SET_COMPLEXITY)")
+        self.opus_cplx_row.set_subtitle("0 — авто (9), либо произвольно 1–10")
+        self.opus_cplx_row.set_value(opus_s["complexity"] if opus_s["complexity"] > 0 else 0)
+        self.opus_cplx_row.connect("notify::value", self._on_opus_changed)
         opus_grp.add(self.opus_cplx_row)
+
+        self.opus_voip_row = Adw.SwitchRow(
+            title="Режим VoIP / SILK (OPUS_APPLICATION_VOIP)",
+            subtitle="Приоритет голоса (SILK), подавление лишних частот",
+            active=opus_s["voip_mode"],
+        )
+        self.opus_voip_row.connect("notify::active", self._on_opus_changed)
+        opus_grp.add(self.opus_voip_row)
 
         self.opus_fec_row = Adw.SwitchRow(
             title="FEC (useinbandfec=1)",
@@ -582,15 +592,22 @@ class SettingsDialog(Adw.PreferencesWindow):
         self.opus_dred_row.connect("notify::active", self._on_opus_dred_toggled)
         opus_grp.add(self.opus_dred_row)
 
-        self.opus_dred_dur_row = Adw.ComboRow(
-            title="Глубина DRED (OPUS_SET_DRED_DURATION)",
-            model=Gtk.StringList.new([f"{ms} мс" for ms in OPUS_DRED_DUR_OPTIONS]),
-        )
-        dd_idx = next((i for i, ms in enumerate(OPUS_DRED_DUR_OPTIONS) if ms == opus_s["dred_duration_ms"]), 0)
-        self.opus_dred_dur_row.set_selected(dd_idx)
+        self.opus_dred_dur_row = Adw.SpinRow.new_with_range(10, 1040, 10)
+        self.opus_dred_dur_row.set_title("Глубина DRED (OPUS_SET_DRED_DURATION, мс)")
+        self.opus_dred_dur_row.set_subtitle("Произвольно 10–1040 мс")
+        self.opus_dred_dur_row.set_value(opus_s["dred_duration_ms"])
         self.opus_dred_dur_row.set_sensitive(has_dred and opus_s["dred"])
-        self.opus_dred_dur_row.connect("notify::selected", self._on_opus_changed)
+        self.opus_dred_dur_row.connect("notify::value", self._on_opus_changed)
         opus_grp.add(self.opus_dred_dur_row)
+
+        self.opus_dyn_dred_row = Adw.SwitchRow(
+            title="Динамический DRED по RTCP",
+            subtitle="Меняет OPUS_SET_DRED_DURATION на лету по потерям RTCP RR/XR",
+            active=opus_s["dynamic_dred"],
+        )
+        self.opus_dyn_dred_row.set_sensitive(has_dred and opus_s["dred"])
+        self.opus_dyn_dred_row.connect("notify::active", self._on_opus_changed)
+        opus_grp.add(self.opus_dyn_dred_row)
 
         page.add(opus_grp)
 
@@ -665,21 +682,28 @@ class SettingsDialog(Adw.PreferencesWindow):
 
     def _on_opus_changed(self, *_args) -> None:
         bw = OPUS_BW_OPTIONS[self.opus_bw_row.get_selected()][0]
-        br = OPUS_BITRATE_OPTIONS[self.opus_br_row.get_selected()][0]
-        loss = OPUS_LOSS_OPTIONS[self.opus_loss_row.get_selected()]
-        cplx = OPUS_COMPLEXITY_OPTIONS[self.opus_cplx_row.get_selected()][0]
+        br = int(self.opus_br_row.get_value())
+        loss = int(self.opus_loss_row.get_value())
+        cplx = int(self.opus_cplx_row.get_value())
         fec = self.opus_fec_row.get_active()
         dtx = self.opus_dtx_row.get_active()
         dred = self.opus_dred_row.get_active()
-        dred_ms = OPUS_DRED_DUR_OPTIONS[self.opus_dred_dur_row.get_selected()]
+        dred_ms = int(self.opus_dred_dur_row.get_value())
+        voip = self.opus_voip_row.get_active()
+        dyn_dred = self.opus_dyn_dred_row.get_active()
+        auto_loss = self.opus_auto_loss_row.get_active()
         self.opus_dred_dur_row.set_sensitive(self.controller.has_opus_dred() and dred)
+        self.opus_dyn_dred_row.set_sensitive(self.controller.has_opus_dred() and dred)
         self.controller.set_opus_params(
             bw, fec, dtx,
             use_dred=dred,
             dred_duration_ms=dred_ms,
             bitrate_kbps=br,
             packet_loss_perc=loss,
-            complexity=cplx,
+            complexity=cplx if cplx > 0 else -1,
+            voip_mode=voip,
+            dynamic_dred=dyn_dred,
+            auto_loss=auto_loss,
         )
 
     # =========================================================================

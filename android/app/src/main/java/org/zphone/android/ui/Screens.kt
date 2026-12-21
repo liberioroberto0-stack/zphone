@@ -1032,6 +1032,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
     var opusDred by remember { mutableStateOf(mgr.getOpusDred()) }
     var showDredPremiumDialog by remember { mutableStateOf(false) }
     var opusDredDurationMs by remember { mutableIntStateOf(mgr.getOpusDredDurationMs()) }
+    var opusDredDurationText by remember { mutableStateOf(mgr.getOpusDredDurationMs().toString()) }
     var opusBitrateKbps by remember { mutableIntStateOf(mgr.getOpusBitrateKbps()) }
     var opusBitrateText by remember { mutableStateOf(mgr.getOpusBitrateKbps().toString()) }
     var opusPacketLossPerc by remember { mutableIntStateOf(mgr.getOpusPacketLossPerc()) }
@@ -1040,6 +1041,9 @@ fun SettingsScreen(mgr: SipCoreManager) {
     var opusComplexityText by remember { mutableStateOf(if (mgr.getOpusComplexity() in 1..10) mgr.getOpusComplexity().toString() else "0") }
     var opusCbr by remember { mutableStateOf(mgr.getOpusCbr()) }
     var opusStereo by remember { mutableStateOf(mgr.getOpusStereo()) }
+    var opusVoipMode by remember { mutableStateOf(mgr.getOpusVoipMode()) }
+    var opusDynamicDred by remember { mutableStateOf(mgr.getOpusDynamicDred()) }
+    var opusAutoLoss by remember { mutableStateOf(mgr.getOpusAutoLoss()) }
 
     fun applyOpusSettings() {
         mgr.setOpusParams(
@@ -1052,7 +1056,10 @@ fun SettingsScreen(mgr: SipCoreManager) {
             packetLossPerc = opusPacketLossPerc,
             complexity = opusComplexity,
             useCbr = opusCbr,
-            useStereo = opusStereo
+            useStereo = opusStereo,
+            voipMode = opusVoipMode,
+            dynamicDred = opusDynamicDred,
+            autoLoss = opusAutoLoss
         )
     }
     var audioCodecs by remember { mutableStateOf(mgr.getCodecs(false)) }
@@ -1068,9 +1075,9 @@ fun SettingsScreen(mgr: SipCoreManager) {
     var activationFeedback by remember { mutableStateOf("") }
     val currentVersion = remember {
         try {
-            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.15"
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.16"
         } catch (_: Exception) {
-            "1.2.15"
+            "1.2.16"
         }
     }
 
@@ -1256,7 +1263,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     OutlinedTextField(
                         value = opusBitrateText,
                         onValueChange = { opusBitrateText = it.filter { ch -> ch.isDigit() }.take(3) },
-                        label = { Text("кбит/с (0=авто)", fontSize = 11.sp) },
+                        label = { Text("кбит/с (6–510, 0=авто)", fontSize = 11.sp) },
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
@@ -1268,35 +1275,6 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         Button(onClick = { opusCbr = true; applyOpusSettings() }) { Text("CBR", fontSize = 11.sp) }
                     }
                 }
-                val bitrateModes = listOf(
-                    0 to "Авто",
-                    16 to "16к",
-                    24 to "24к",
-                    32 to "32к",
-                    48 to "48к",
-                    64 to "64к",
-                    96 to "96к"
-                )
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    bitrateModes.forEach { (kbps, lbl) ->
-                        if (opusBitrateKbps == kbps) {
-                            Button(onClick = {
-                                opusBitrateKbps = kbps
-                                opusBitrateText = kbps.toString()
-                                applyOpusSettings()
-                            }) { Text(lbl, fontSize = 11.sp) }
-                        } else {
-                            OutlinedButton(onClick = {
-                                opusBitrateKbps = kbps
-                                opusBitrateText = kbps.toString()
-                                applyOpusSettings()
-                            }) { Text(lbl, fontSize = 11.sp) }
-                        }
-                    }
-                }
                 Text("Каналы (Моно экономит трафик):", fontSize = 12.sp, color = Color(0xFF9AA4B2))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (!opusStereo) {
@@ -1306,6 +1284,23 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         OutlinedButton(onClick = { opusStereo = false; applyOpusSettings() }) { Text("Моно", fontSize = 12.sp) }
                         Button(onClick = { opusStereo = true; applyOpusSettings() }) { Text("Стерео", fontSize = 12.sp) }
                     }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Режим VoIP / SILK (OPUS_APPLICATION_VOIP)", fontSize = 13.sp)
+                        Text("Приоритет голоса (SILK), подавление лишних частот", fontSize = 11.sp, color = Color(0xFF9AA4B2))
+                    }
+                    Switch(
+                        checked = opusVoipMode,
+                        onCheckedChange = {
+                            opusVoipMode = it
+                            applyOpusSettings()
+                        }
+                    )
                 }
                 Text("Ожидаемые потери (0–100%) и сложность (1–10, 0=авто):", fontSize = 12.sp, color = Color(0xFF9AA4B2))
                 Row(
@@ -1327,6 +1322,49 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         singleLine = true
                     )
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Автоподстройка потерь по RTCP", fontSize = 13.sp)
+                        Text("Меняет OPUS_SET_PACKET_LOSS_PERC на лету по RTCP RR/XR", fontSize = 11.sp, color = Color(0xFF9AA4B2))
+                    }
+                    Switch(
+                        checked = opusAutoLoss,
+                        onCheckedChange = {
+                            opusAutoLoss = it
+                            applyOpusSettings()
+                        }
+                    )
+                }
+                if (BuildConfig.OPUS_DRED_SUPPORTED && opusDred) {
+                    OutlinedTextField(
+                        value = opusDredDurationText,
+                        onValueChange = { opusDredDurationText = it.filter { ch -> ch.isDigit() }.take(4) },
+                        label = { Text("Глубина DRED, мс (10–1040)", fontSize = 11.sp) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Динамический DRED по RTCP", fontSize = 13.sp)
+                            Text("Меняет OPUS_SET_DRED_DURATION на лету по RTCP RR/XR", fontSize = 11.sp, color = Color(0xFF9AA4B2))
+                        }
+                        Switch(
+                            checked = opusDynamicDred,
+                            onCheckedChange = {
+                                opusDynamicDred = it
+                                applyOpusSettings()
+                            }
+                        )
+                    }
+                }
                 Button(onClick = {
                     val rawBr = opusBitrateText.toIntOrNull() ?: 0
                     opusBitrateKbps = if (rawBr <= 0) 0 else rawBr.coerceIn(6, 510)
@@ -1339,6 +1377,9 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     opusComplexity = if (rawCplx <= 0) -1 else rawCplx.coerceIn(1, 10)
                     opusComplexityText = if (opusComplexity in 1..10) opusComplexity.toString() else "0"
 
+                    opusDredDurationMs = (opusDredDurationText.toIntOrNull() ?: 100).coerceIn(10, 1040)
+                    opusDredDurationText = opusDredDurationMs.toString()
+
                     applyOpusSettings()
                     val brStr = if (opusBitrateKbps == 0) "авто" else "${opusBitrateKbps}к"
                     val modeStr = if (opusCbr) "CBR" else "VBR"
@@ -1346,7 +1387,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     val cplxStr = if (opusComplexity < 0) "авто" else opusComplexity.toString()
                     Toast.makeText(
                         ctx,
-                        "Opus: $brStr $modeStr, $chStr, потери $opusPacketLossPerc%, сложн. $cplxStr",
+                        "Opus: $brStr $modeStr, $chStr, потери $opusPacketLossPerc%, сложн. $cplxStr, DRED ${opusDredDurationMs}мс",
                         Toast.LENGTH_SHORT
                     ).show()
                 }) {
@@ -1417,28 +1458,6 @@ fun SettingsScreen(mgr: SipCoreManager) {
                             }
                         }
                     )
-                }
-                if (BuildConfig.OPUS_DRED_SUPPORTED && opusDred) {
-                    Text("Глубина DRED (OPUS_SET_DRED_DURATION):", fontSize = 12.sp, color = Color(0xFF9AA4B2))
-                    val dredDurModes = listOf(100, 200, 400, 600, 1000)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        dredDurModes.forEach { ms ->
-                            if (opusDredDurationMs == ms) {
-                                Button(onClick = {
-                                    opusDredDurationMs = ms
-                                    applyOpusSettings()
-                                }) { Text("$ms мс", fontSize = 11.sp) }
-                            } else {
-                                OutlinedButton(onClick = {
-                                    opusDredDurationMs = ms
-                                    applyOpusSettings()
-                                }) { Text("$ms мс", fontSize = 11.sp) }
-                            }
-                        }
-                    }
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
