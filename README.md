@@ -163,17 +163,6 @@ zphone/
 
 ---
 
-## Автосборка и выпуск релизов (GitHub Actions)
-
-Workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) при каждом `git push` в `main` собирает и проверяет все три платформы (с кэшированием `liblinphone-sdk` для Windows, `pip` и `Gradle`).
-При отправке тега `v*` автоматически создаётся **GitHub Release** со всеми артефактами:
-```bash
-git tag -a v1.2.19 -m "Release v1.2.19"
-git push origin v1.2.19
-```
-
----
-
 ## Авторство и лицензия
 
 - **Создатель:** Halt (`Copyright (c) 2026 Halt`)
