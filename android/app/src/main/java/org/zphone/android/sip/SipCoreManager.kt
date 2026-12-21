@@ -695,20 +695,6 @@ class SipCoreManager(private val appContext: Context) {
         (c.currentCall ?: c.calls.firstOrNull())?.terminate()
     }
 
-    @Synchronized
-    fun shutdown() {
-        stopCallLimitTimer()
-        releaseCallAudioFocus()
-        try {
-            core?.calls?.forEach { it.terminate() }
-            core?.stop()
-        } catch (_: Exception) {
-        }
-        core = null
-        _activeCall.value = null
-        _incomingCall.value = null
-    }
-
     fun toggleMute() {
         val c = core ?: return
         c.isMicEnabled = !c.isMicEnabled
@@ -1146,11 +1132,20 @@ class SipCoreManager(private val appContext: Context) {
         onStatusChanged?.invoke(status)
     }
 
+    @Synchronized
     fun shutdown() {
-        core?.let {
-            it.removeListener(listener)
-            it.stop()
+        stopCallLimitTimer()
+        releaseCallAudioFocus()
+        try {
+            core?.let {
+                it.calls.forEach { call -> call.terminate() }
+                it.removeListener(listener)
+                it.stop()
+            }
+        } catch (_: Exception) {
         }
         core = null
+        _activeCall.value = null
+        _incomingCall.value = null
     }
 }
