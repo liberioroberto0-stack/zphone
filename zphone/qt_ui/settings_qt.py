@@ -5,6 +5,7 @@ from typing import Callable, List, Optional
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -25,7 +27,12 @@ from PySide6.QtWidgets import (
 
 from .. import APP_AUTHOR, APP_NAME, APP_URL, BUILD_DATE, __version__
 from ..engine_bridge import PhoneController, VIDEO_PREVIEW
-from ..updater import check_latest_release
+from ..updater import (
+    ReleaseInfo,
+    apply_downloaded_update,
+    download_release_asset,
+    fetch_latest_release,
+)
 from ..models import (
     AudioDevice,
     CodecInfo,
@@ -802,14 +809,25 @@ class SettingsDialogQt(QDialog):
         self.upd_en_cb.toggled.connect(self._on_upd_toggle)
         lay.addWidget(self.upd_en_cb)
 
+        self._pending_release: Optional[ReleaseInfo] = None
         upd_row = QHBoxLayout()
         self.upd_btn = QPushButton("Проверить обновления")
         self.upd_btn.setEnabled(self.upd_en_cb.isChecked())
         self.upd_btn.clicked.connect(self._on_check_updates)
+        self.upd_install_btn = QPushButton("Обновить")
+        self.upd_install_btn.setVisible(False)
+        self.upd_install_btn.clicked.connect(self._on_install_update)
         self.upd_status_lbl = QLabel("")
+        self.upd_status_lbl.setWordWrap(True)
         upd_row.addWidget(self.upd_btn)
+        upd_row.addWidget(self.upd_install_btn)
         upd_row.addWidget(self.upd_status_lbl, 1)
         lay.addLayout(upd_row)
+
+        self.upd_progress = QProgressBar()
+        self.upd_progress.setRange(0, 100)
+        self.upd_progress.setVisible(False)
+        lay.addWidget(self.upd_progress)
 
         lay.addStretch()
         return w
@@ -830,6 +848,9 @@ class SettingsDialogQt(QDialog):
         self.controller.storage.set_setting("update_check_enabled", "1" if enabled else "0")
         self.upd_btn.setEnabled(enabled)
         if not enabled:
+            self._pending_release = None
+            self.upd_install_btn.setVisible(False)
+            self.upd_progress.setVisible(False)
             self.upd_status_lbl.setText("Проверка отключена")
 
     def _on_check_updates(self) -> None:
@@ -837,18 +858,90 @@ class SettingsDialogQt(QDialog):
         import webbrowser
 
         self.upd_btn.setEnabled(False)
+        self.upd_install_btn.setVisible(False)
+        self.upd_progress.setVisible(False)
+        self._pending_release = None
         self.upd_status_lbl.setText("Проверка...")
 
         def _worker():
-            msg, url = check_latest_release(__version__)
+            info = fetch_latest_release(__version__)
+
+            def _apply():
+                self.upd_status_lbl.setText(info.message)
+                self.upd_btn.setEnabled(self.upd_en_cb.isChecked())
+                if info.is_newer:
+                    if info.asset_url:
+                        self._pending_release = info
+                        self.upd_install_btn.setText(f"Обновить до {info.tag}")
+                        self.upd_install_btn.setEnabled(True)
+                        self.upd_install_btn.setVisible(True)
+                    elif info.html_url:
+                        webbrowser.open(info.html_url)
+
+            QTimer.singleShot(0, _apply)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_install_update(self) -> None:
+        import threading
+
+        info = self._pending_release
+        if info is None:
+            return
+
+        self.upd_btn.setEnabled(False)
+        self.upd_install_btn.setEnabled(False)
+        self.upd_progress.setValue(0)
+        self.upd_progress.setVisible(True)
+        self.upd_status_lbl.setText(f"Скачивание {info.asset_name}...")
+
+        def _on_progress(done: int, total: int) -> None:
+            def _ui():
+                if total > 0:
+                    pct = min(100, int(done * 100 / total))
+                    self.upd_progress.setValue(pct)
+                    mb_done = done / (1024 * 1024)
+                    mb_tot = total / (1024 * 1024)
+                    self.upd_status_lbl.setText(
+                        f"Скачивание: {pct}% ({mb_done:.1f} / {mb_tot:.1f} МБ)"
+                    )
+
+            QTimer.singleShot(0, _ui)
+
+        def _worker():
+            try:
+                path = download_release_asset(info, on_progress=_on_progress)
+            except Exception as exc:
+                err_msg = f"Ошибка скачивания: {exc}"
+
+                def _fail():
+                    self.upd_status_lbl.setText(err_msg)
+                    self.upd_progress.setVisible(False)
+                    self.upd_btn.setEnabled(self.upd_en_cb.isChecked())
+                    self.upd_install_btn.setEnabled(True)
+
+                QTimer.singleShot(0, _fail)
+                return
+
             QTimer.singleShot(
                 0,
                 lambda: (
-                    self.upd_status_lbl.setText(msg),
-                    self.upd_btn.setEnabled(self.upd_en_cb.isChecked()),
-                    webbrowser.open(url) if url else None,
+                    self.upd_progress.setValue(100),
+                    self.upd_status_lbl.setText("Запуск установки обновления..."),
                 ),
             )
+            ok, msg, should_exit = apply_downloaded_update(path)
+
+            def _done():
+                self.upd_status_lbl.setText(msg)
+                self.upd_progress.setVisible(False)
+                if ok and should_exit:
+                    QTimer.singleShot(500, QApplication.quit)
+                else:
+                    self.upd_btn.setEnabled(self.upd_en_cb.isChecked())
+                    self.upd_install_btn.setEnabled(True)
+
+            QTimer.singleShot(0, _done)
 
         threading.Thread(target=_worker, daemon=True).start()
 

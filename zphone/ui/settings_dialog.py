@@ -10,7 +10,12 @@ from gi.repository import Adw, Gdk, GLib, Gtk
 
 from .. import APP_AUTHOR, APP_NAME, APP_URL, BUILD_DATE, __version__
 from ..engine_bridge import PhoneController, VIDEO_PREVIEW
-from ..updater import check_latest_release
+from ..updater import (
+    ReleaseInfo,
+    apply_downloaded_update,
+    download_release_asset,
+    fetch_latest_release,
+)
 from ..models import (
     AudioDevice,
     CodecInfo,
@@ -885,16 +890,29 @@ class SettingsDialog(Adw.PreferencesWindow):
         self.upd_en_row.connect("notify::active", self._on_upd_toggle)
         upd_grp.add(self.upd_en_row)
 
+        self._pending_release: Optional[ReleaseInfo] = None
         self.upd_action_row = Adw.ActionRow(
             title="Проверка версии",
             subtitle="Нажмите кнопку, чтобы проверить наличие новой версии",
         )
+        upd_btns_box = Gtk.Box(spacing=6)
+        upd_btns_box.set_valign(Gtk.Align.CENTER)
         self.upd_btn = Gtk.Button(label="Проверить обновления")
-        self.upd_btn.set_valign(Gtk.Align.CENTER)
         self.upd_btn.set_sensitive(self.upd_en_row.get_active())
         self.upd_btn.connect("clicked", self._on_check_updates)
-        self.upd_action_row.add_suffix(self.upd_btn)
+        self.upd_install_btn = Gtk.Button(label="Обновить")
+        self.upd_install_btn.add_css_class("suggested-action")
+        self.upd_install_btn.set_visible(False)
+        self.upd_install_btn.connect("clicked", self._on_install_update)
+        upd_btns_box.append(self.upd_btn)
+        upd_btns_box.append(self.upd_install_btn)
+        self.upd_action_row.add_suffix(upd_btns_box)
         upd_grp.add(self.upd_action_row)
+
+        self.upd_progress = Gtk.ProgressBar()
+        self.upd_progress.set_margin_top(6)
+        self.upd_progress.set_visible(False)
+        upd_grp.add(self.upd_progress)
         page.add(upd_grp)
 
         self.add(page)
@@ -918,6 +936,9 @@ class SettingsDialog(Adw.PreferencesWindow):
         self.controller.storage.set_setting("update_check_enabled", "1" if enabled else "0")
         self.upd_btn.set_sensitive(enabled)
         if not enabled:
+            self._pending_release = None
+            self.upd_install_btn.set_visible(False)
+            self.upd_progress.set_visible(False)
             self.upd_action_row.set_subtitle("Проверка обновлений отключена")
 
     def _on_check_updates(self, _btn: Gtk.Button) -> None:
@@ -925,19 +946,101 @@ class SettingsDialog(Adw.PreferencesWindow):
         import webbrowser
 
         self.upd_btn.set_sensitive(False)
+        self.upd_install_btn.set_visible(False)
+        self.upd_progress.set_visible(False)
+        self._pending_release = None
         self.upd_action_row.set_subtitle("Проверка...")
 
         def _worker():
-            msg, url = check_latest_release(__version__)
+            info = fetch_latest_release(__version__)
 
             def _apply():
-                self.upd_action_row.set_subtitle(msg)
+                self.upd_action_row.set_subtitle(info.message)
                 self.upd_btn.set_sensitive(self.upd_en_row.get_active())
-                if url:
-                    webbrowser.open(url)
+                if info.is_newer:
+                    if info.asset_url:
+                        self._pending_release = info
+                        self.upd_install_btn.set_label(f"Обновить до {info.tag}")
+                        self.upd_install_btn.set_sensitive(True)
+                        self.upd_install_btn.set_visible(True)
+                    elif info.html_url:
+                        webbrowser.open(info.html_url)
                 return False
 
             GLib.idle_add(_apply)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_install_update(self, _btn: Gtk.Button) -> None:
+        import os
+        import threading
+
+        info = self._pending_release
+        if info is None:
+            return
+
+        self.upd_btn.set_sensitive(False)
+        self.upd_install_btn.set_sensitive(False)
+        self.upd_progress.set_fraction(0.0)
+        self.upd_progress.set_visible(True)
+        self.upd_action_row.set_subtitle(f"Скачивание {info.asset_name}...")
+
+        def _on_progress(done: int, total: int) -> None:
+            def _ui():
+                if total > 0:
+                    frac = min(1.0, done / total)
+                    self.upd_progress.set_fraction(frac)
+                    mb_done = done / (1024 * 1024)
+                    mb_tot = total / (1024 * 1024)
+                    self.upd_action_row.set_subtitle(
+                        f"Скачивание: {int(frac * 100)}% ({mb_done:.1f} / {mb_tot:.1f} МБ)"
+                    )
+                else:
+                    self.upd_progress.pulse()
+                return False
+
+            GLib.idle_add(_ui)
+
+        def _worker():
+            try:
+                path = download_release_asset(info, on_progress=_on_progress)
+            except Exception as exc:
+                err_msg = f"Ошибка скачивания: {exc}"
+
+                def _fail():
+                    self.upd_action_row.set_subtitle(err_msg)
+                    self.upd_progress.set_visible(False)
+                    self.upd_btn.set_sensitive(self.upd_en_row.get_active())
+                    self.upd_install_btn.set_sensitive(True)
+                    return False
+
+                GLib.idle_add(_fail)
+                return
+
+            GLib.idle_add(
+                lambda: (
+                    self.upd_action_row.set_subtitle("Установка обновления (введите пароль в окне системы)..."),
+                    self.upd_progress.set_fraction(1.0),
+                    False,
+                )[2]
+            )
+            ok, msg, should_exit = apply_downloaded_update(path)
+
+            def _done():
+                self.upd_action_row.set_subtitle(msg)
+                self.upd_progress.set_visible(False)
+                if ok and should_exit:
+                    app = Gtk.Application.get_default()
+                    GLib.timeout_add(
+                        600,
+                        lambda: (app.quit() if app is not None else os._exit(0), False)[1],
+                    )
+                else:
+                    self.upd_btn.set_sensitive(self.upd_en_row.get_active())
+                    self.upd_install_btn.set_sensitive(True)
+                return False
+
+            GLib.idle_add(_done)
 
         threading.Thread(target=_worker, daemon=True).start()
 
