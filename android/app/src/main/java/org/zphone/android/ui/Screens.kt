@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -421,6 +423,7 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
         Card(
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .statusBarsPadding()
                 .fillMaxWidth()
                 .padding(12.dp),
             colors = CardDefaults.cardColors(
@@ -475,6 +478,7 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(Color(0xCC12151C))
+                .navigationBarsPadding()
                 .padding(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -1057,9 +1061,9 @@ fun SettingsScreen(mgr: SipCoreManager) {
     var activationFeedback by remember { mutableStateOf("") }
     val currentVersion = remember {
         try {
-            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.11"
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.12"
         } catch (_: Exception) {
-            "1.2.11"
+            "1.2.12"
         }
     }
 
