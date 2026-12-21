@@ -5,11 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
-import android.provider.Settings
 import android.view.TextureView
 import android.widget.Toast
-import androidx.core.content.FileProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -65,7 +62,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -99,8 +95,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.File
-import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import org.zphone.android.BuildConfig
@@ -1074,22 +1068,17 @@ fun SettingsScreen(mgr: SipCoreManager) {
     var updateCheckEnabled by remember { mutableStateOf(mgr.db.getSetting("update_check_enabled", "1") == "1") }
     var updateStatus by remember { mutableStateOf("") }
     var updateDownloadUrl by remember { mutableStateOf("") }
-    var updateApkUrl by remember { mutableStateOf("") }
-    var updateApkName by remember { mutableStateOf("") }
     var updateTag by remember { mutableStateOf("") }
     var checkingUpdates by remember { mutableStateOf(false) }
-    var downloadingUpdate by remember { mutableStateOf(false) }
-    var downloadProgress by remember { mutableStateOf(0f) }
-    var downloadedApkFile by remember { mutableStateOf<File?>(null) }
     val licenseUnlocked by mgr.licenseUnlocked.collectAsState()
     val deviceIdFormatted = remember { mgr.getDeviceIdFormatted() }
     var activationKeyInput by remember { mutableStateOf("") }
     var activationFeedback by remember { mutableStateOf("") }
     val currentVersion = remember {
         try {
-            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.20"
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.21"
         } catch (_: Exception) {
-            "1.2.20"
+            "1.2.21"
         }
     }
 
@@ -1531,33 +1520,25 @@ fun SettingsScreen(mgr: SipCoreManager) {
                             if (!it) {
                                 updateStatus = "Проверка обновлений отключена"
                                 updateDownloadUrl = ""
-                                updateApkUrl = ""
-                                updateApkName = ""
                                 updateTag = ""
-                                downloadedApkFile = null
                             }
                         }
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        enabled = updateCheckEnabled && !checkingUpdates && !downloadingUpdate,
+                        enabled = updateCheckEnabled && !checkingUpdates,
                         onClick = {
                             checkingUpdates = true
                             updateStatus = "Проверка..."
                             updateDownloadUrl = ""
-                            updateApkUrl = ""
-                            updateApkName = ""
                             updateTag = ""
-                            downloadedApkFile = null
                             scope.launch {
                                 val res = withContext(Dispatchers.IO) {
                                     checkLatestGithubRelease(currentVersion)
                                 }
                                 updateStatus = res.message
-                                updateDownloadUrl = res.htmlUrl
-                                updateApkUrl = res.apkUrl
-                                updateApkName = res.apkName
+                                updateDownloadUrl = res.apkUrl.ifBlank { res.htmlUrl }
                                 updateTag = res.tag
                                 checkingUpdates = false
                             }
@@ -1565,65 +1546,13 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     ) {
                         Text(if (checkingUpdates) "Проверка..." else "Проверить обновления")
                     }
-                    if (downloadedApkFile != null && downloadedApkFile!!.exists()) {
-                        Button(
-                            enabled = !downloadingUpdate,
-                            onClick = {
-                                val msg = launchApkInstaller(ctx, downloadedApkFile!!)
-                                if (msg.isNotBlank()) updateStatus = msg
-                            }
-                        ) {
-                            Text("Установить")
-                        }
-                    } else if (updateApkUrl.isNotBlank()) {
-                        Button(
-                            enabled = !downloadingUpdate,
-                            onClick = {
-                                downloadingUpdate = true
-                                downloadProgress = 0f
-                                updateStatus = "Скачивание ${updateApkName.ifBlank { "APK" }}..."
-                                scope.launch {
-                                    val result = withContext(Dispatchers.IO) {
-                                        downloadUpdateApk(
-                                            ctx = ctx,
-                                            apkUrl = updateApkUrl,
-                                            fileName = updateApkName.ifBlank { "ZPhone-update.apk" }
-                                        ) { frac, doneMb, totalMb ->
-                                            downloadProgress = frac
-                                            updateStatus = if (totalMb > 0f) {
-                                                "Скачивание: ${(frac * 100).toInt()}% (%.1f / %.1f МБ)".format(doneMb, totalMb)
-                                            } else {
-                                                "Скачивание: %.1f МБ...".format(doneMb)
-                                            }
-                                        }
-                                    }
-                                    downloadingUpdate = false
-                                    if (result.first != null) {
-                                        downloadedApkFile = result.first
-                                        updateStatus = "Загрузка завершена — запуск установки..."
-                                        val instMsg = launchApkInstaller(ctx, result.first!!)
-                                        if (instMsg.isNotBlank()) updateStatus = instMsg
-                                    } else {
-                                        updateStatus = result.second
-                                    }
-                                }
-                            }
-                        ) {
-                            Text(if (downloadingUpdate) "Загрузка..." else "Обновить${if (updateTag.isNotBlank()) " до $updateTag" else ""}")
-                        }
-                    } else if (updateDownloadUrl.isNotBlank()) {
-                        OutlinedButton(onClick = {
+                    if (updateDownloadUrl.isNotBlank()) {
+                        Button(onClick = {
                             ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updateDownloadUrl)))
                         }) {
-                            Text("Скачать")
+                            Text("Обновить${if (updateTag.isNotBlank()) " до $updateTag" else ""}")
                         }
                     }
-                }
-                if (downloadingUpdate) {
-                    LinearProgressIndicator(
-                        progress = { downloadProgress.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
                 if (updateStatus.isNotBlank()) {
                     Text(updateStatus, fontSize = 12.sp, color = Color(0xFFD0D7E2))
@@ -1905,106 +1834,5 @@ private fun checkLatestGithubRelease(currentVersion: String): GithubReleaseCheck
         }
     } catch (e: Exception) {
         GithubReleaseCheck("Ошибка проверки: ${e.message ?: "нет сети"}")
-    }
-}
-
-private fun downloadUpdateApk(
-    ctx: Context,
-    apkUrl: String,
-    fileName: String,
-    onProgress: (Float, Float, Float) -> Unit
-): Pair<File?, String> {
-    return try {
-        val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
-        val safeName = fileName.substringAfterLast('/').ifBlank { "ZPhone-update.apk" }
-        val target = File(dir, safeName)
-        val part = File(dir, "$safeName.part")
-        if (part.exists()) part.delete()
-
-        var currentUrl = apkUrl
-        var conn: HttpURLConnection? = null
-        var redirects = 0
-        while (redirects < 6) {
-            val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                connectTimeout = 15000
-                readTimeout = 30000
-                setRequestProperty("User-Agent", "ZPhone-Android-Updater")
-            }
-            val code = c.responseCode
-            if (code in 301..308) {
-                val loc = c.getHeaderField("Location") ?: break
-                c.disconnect()
-                currentUrl = loc
-                redirects++
-            } else {
-                conn = c
-                break
-            }
-        }
-        val activeConn = conn ?: return null to "Ошибка скачивания: слишком много перенаправлений"
-        if (activeConn.responseCode != 200) {
-            val code = activeConn.responseCode
-            activeConn.disconnect()
-            return null to "Ошибка скачивания APK (HTTP $code)"
-        }
-        val total = activeConn.contentLengthLong
-        var downloaded = 0L
-        var lastReportMs = 0L
-        val buf = ByteArray(65536)
-        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-        activeConn.inputStream.use { input ->
-            FileOutputStream(part).use { out ->
-                while (true) {
-                    val read = input.read(buf)
-                    if (read <= 0) break
-                    out.write(buf, 0, read)
-                    downloaded += read
-                    val now = System.currentTimeMillis()
-                    if (now - lastReportMs >= 120L || (total > 0L && downloaded >= total)) {
-                        lastReportMs = now
-                        val frac = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
-                        val doneMb = downloaded / (1024f * 1024f)
-                        val totalMb = if (total > 0L) total / (1024f * 1024f) else 0f
-                        mainHandler.post { onProgress(frac, doneMb, totalMb) }
-                    }
-                }
-            }
-        }
-        activeConn.disconnect()
-        if (downloaded <= 0L || (total > 0L && downloaded < total)) {
-            part.delete()
-            return null to "Загрузка APK прервалась неполностью"
-        }
-        if (target.exists()) target.delete()
-        if (!part.renameTo(target)) {
-            part.copyTo(target, overwrite = true)
-            part.delete()
-        }
-        target to ""
-    } catch (e: Exception) {
-        null to "Ошибка скачивания: ${e.message ?: "нет сети"}"
-    }
-}
-
-private fun launchApkInstaller(ctx: Context, apkFile: File): String {
-    return try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
-            val permIntent = Intent(
-                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:${ctx.packageName}")
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            ctx.startActivity(permIntent)
-            return "Разрешите установку приложений для ZPhone и нажмите «Установить»"
-        }
-        val apkUri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", apkFile)
-        val installIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(apkUri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        ctx.startActivity(installIntent)
-        ""
-    } catch (e: Exception) {
-        "Ошибка запуска установки: ${e.message ?: "неизвестная ошибка"}"
     }
 }
