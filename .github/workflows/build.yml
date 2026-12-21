@@ -147,7 +147,7 @@ jobs:
           gradle-version: 8.10.2
 
       - name: Download custom Android SDK (libopus 1.6.1 + DRED)
-        if: ${{ inputs.use_opus_161 != false }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.use_opus_161 == true }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -163,7 +163,11 @@ jobs:
         run: |
           EXTRA_ARGS=""
           if [ -f "app/libs/linphone-sdk-android-opus161.aar" ]; then
+            echo "Building Android APK with custom libopus 1.6.1 + DRED SDK"
             EXTRA_ARGS="-PuseOpus161=true"
+          elif [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
+            echo "ERROR: Expected app/libs/linphone-sdk-android-opus161.aar not found!"
+            exit 1
           fi
           LIMIT_IN="${{ inputs.call_limit_sec }}"
           if [ -n "$LIMIT_IN" ]; then
