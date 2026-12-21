@@ -33,6 +33,7 @@ class ZPhoneService : Service() {
         const val ACTION_ACCEPT_AUDIO = "org.zphone.android.ACCEPT_AUDIO"
         const val ACTION_ACCEPT_VIDEO = "org.zphone.android.ACCEPT_VIDEO"
         const val ACTION_DECLINE = "org.zphone.android.DECLINE"
+        const val ACTION_EXIT = "org.zphone.android.EXIT"
 
         fun start(context: Context) {
             val i = Intent(context, ZPhoneService::class.java)
@@ -140,6 +141,17 @@ class ZPhoneService : Service() {
                 nm.cancel(NOTIF_CALL_ID)
                 mgr.declineIncoming()
             }
+            ACTION_EXIT -> {
+                stopLoudspeakerRingtone()
+                nm.cancelAll()
+                mgr.shutdown()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                }, 150L)
+                return START_NOT_STICKY
+            }
         }
         return START_STICKY
     }
@@ -177,12 +189,19 @@ class ZPhoneService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val exitPi = PendingIntent.getService(
+            this,
+            99,
+            Intent(this, ZPhoneService::class.java).setAction(ACTION_EXIT),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         return NotificationCompat.Builder(this, CHANNEL_SERVICE)
             .setSmallIcon(android.R.drawable.stat_sys_phone_call)
             .setContentTitle("ZPhone активен")
             .setContentText(statusText)
             .setOngoing(true)
             .setContentIntent(openPi)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Выход", exitPi)
             .build()
     }
 

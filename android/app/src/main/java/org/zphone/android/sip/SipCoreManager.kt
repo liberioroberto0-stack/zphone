@@ -695,6 +695,20 @@ class SipCoreManager(private val appContext: Context) {
         (c.currentCall ?: c.calls.firstOrNull())?.terminate()
     }
 
+    @Synchronized
+    fun shutdown() {
+        stopCallLimitTimer()
+        releaseCallAudioFocus()
+        try {
+            core?.terminateAllCalls()
+            core?.stop()
+        } catch (_: Exception) {
+        }
+        core = null
+        _activeCall.value = null
+        _incomingCall.value = null
+    }
+
     fun toggleMute() {
         val c = core ?: return
         c.isMicEnabled = !c.isMicEnabled
@@ -916,6 +930,10 @@ class SipCoreManager(private val appContext: Context) {
     fun getOpusComplexity(): Int =
         (db.getSetting("opus_complexity", "-1").toIntOrNull() ?: -1).coerceIn(-1, 10)
 
+    fun getOpusCbr(): Boolean = db.getSetting("opus_cbr", "0") == "1"
+
+    fun getOpusStereo(): Boolean = db.getSetting("opus_stereo", "0") == "1"
+
     fun setOpusParams(
         bandwidthHz: Int,
         useFec: Boolean,
@@ -924,14 +942,20 @@ class SipCoreManager(private val appContext: Context) {
         dredDurationMs: Int = getOpusDredDurationMs(),
         bitrateKbps: Int = getOpusBitrateKbps(),
         packetLossPerc: Int = getOpusPacketLossPerc(),
-        complexity: Int = getOpusComplexity()
+        complexity: Int = getOpusComplexity(),
+        useCbr: Boolean = getOpusCbr(),
+        useStereo: Boolean = getOpusStereo()
     ) {
+        val normBr = if (bitrateKbps <= 0) 0 else bitrateKbps.coerceIn(6, 510)
+        val normCplx = if (complexity <= 0) -1 else complexity.coerceIn(1, 10)
         db.setSetting("opus_bandwidth", bandwidthHz.toString())
         db.setSetting("opus_fec", if (useFec) "1" else "0")
         db.setSetting("opus_dtx", if (useDtx) "1" else "0")
-        db.setSetting("opus_bitrate_kbps", bitrateKbps.coerceIn(0, 510).toString())
+        db.setSetting("opus_bitrate_kbps", normBr.toString())
         db.setSetting("opus_packet_loss_perc", packetLossPerc.coerceIn(0, 100).toString())
-        db.setSetting("opus_complexity", complexity.coerceIn(-1, 10).toString())
+        db.setSetting("opus_complexity", normCplx.toString())
+        db.setSetting("opus_cbr", if (useCbr) "1" else "0")
+        db.setSetting("opus_stereo", if (useStereo) "1" else "0")
         if (BuildConfig.OPUS_DRED_SUPPORTED) {
             db.setSetting("opus_dred", if (useDred) "1" else "0")
             db.setSetting("opus_dred_duration_ms", dredDurationMs.coerceIn(10, 1040).toString())
@@ -947,9 +971,11 @@ class SipCoreManager(private val appContext: Context) {
         val bitrateKbps = getOpusBitrateKbps()
         val lossPerc = getOpusPacketLossPerc()
         val complexity = getOpusComplexity()
+        val cbr = if (getOpusCbr()) 1 else 0
+        val stereo = if (getOpusStereo()) 1 else 0
 
         try {
-            if (complexity in 0..10) {
+            if (complexity in 1..10) {
                 Os.setenv("MS2_OPUS_COMPLEXITY", complexity.toString(), true)
             } else {
                 Os.unsetenv("MS2_OPUS_COMPLEXITY")
@@ -960,10 +986,13 @@ class SipCoreManager(private val appContext: Context) {
         val parts = mutableListOf(
             "useinbandfec=$fec",
             "usedtx=$dtx",
+            "cbr=$cbr",
+            "stereo=$stereo",
+            "sprop-stereo=$stereo",
             "packetlosspercentage=$lossPerc"
         )
         if (bitrateKbps > 0) {
-            parts.add("maxaveragebitrate=${bitrateKbps * 1000}")
+            parts.add("maxaveragebitrate=${bitrateKbps.coerceIn(6, 510) * 1000}")
         }
         if (BuildConfig.OPUS_DRED_SUPPORTED) {
             val dred = if (getOpusDred()) 1 else 0
