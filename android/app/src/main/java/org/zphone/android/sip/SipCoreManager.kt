@@ -700,7 +700,7 @@ class SipCoreManager(private val appContext: Context) {
         stopCallLimitTimer()
         releaseCallAudioFocus()
         try {
-            core?.terminateAllCalls()
+            core?.calls?.forEach { it.terminate() }
             core?.stop()
         } catch (_: Exception) {
         }

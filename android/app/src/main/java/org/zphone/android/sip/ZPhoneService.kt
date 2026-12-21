@@ -145,7 +145,7 @@ class ZPhoneService : Service() {
                 stopLoudspeakerRingtone()
                 nm.cancelAll()
                 mgr.shutdown()
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                     android.os.Process.killProcess(android.os.Process.myPid())

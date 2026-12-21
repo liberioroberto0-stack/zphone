@@ -1340,9 +1340,13 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     opusComplexityText = if (opusComplexity in 1..10) opusComplexity.toString() else "0"
 
                     applyOpusSettings()
+                    val brStr = if (opusBitrateKbps == 0) "авто" else "${opusBitrateKbps}к"
+                    val modeStr = if (opusCbr) "CBR" else "VBR"
+                    val chStr = if (opusStereo) "стерео" else "моно"
+                    val cplxStr = if (opusComplexity < 0) "авто" else opusComplexity.toString()
                     Toast.makeText(
                         ctx,
-                        "Opus: ${if (opusBitrateKbps == 0) "авто" else "${opusBitrateKbps}к"} ${if (opusCbr) "CBR" else "VBR"}, ${if (opusStereo) "стерео" else "моно"}, потери $opusPacketLossPerc%, сложн. ${if (opusComplexity < 0) "авто" else opusComplexity}",
+                        "Opus: $brStr $modeStr, $chStr, потери $opusPacketLossPerc%, сложн. $cplxStr",
                         Toast.LENGTH_SHORT
                     ).show()
                 }) {
