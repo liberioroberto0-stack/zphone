@@ -1650,9 +1650,11 @@ char *zphone_engine_get_call_codecs_json(ZPhoneEngine *engine, int call_id) {
                     int ch = linphone_payload_type_get_channels(apt);
                     const char *fmtp = linphone_payload_type_get_send_fmtp(apt);
                     if (!fmtp || !fmtp[0]) fmtp = linphone_payload_type_get_recv_fmtp(apt);
+                    char numbuf[128];
                     sb_append(&sb, "\"audio_codec\":");
                     sb_append_json_str(&sb, mime ? mime : "");
-                    sb_appendf(&sb, ",\"audio_clock\":%d,\"audio_channels\":%d,\"audio_fmtp\":", clk, ch);
+                    snprintf(numbuf, sizeof(numbuf), ",\"audio_clock\":%d,\"audio_channels\":%d,\"audio_fmtp\":", clk, ch);
+                    sb_append(&sb, numbuf);
                     sb_append_json_str(&sb, fmtp ? fmtp : "");
                 } else {
                     sb_append(&sb, "\"audio_codec\":\"\",\"audio_clock\":0,\"audio_channels\":0,\"audio_fmtp\":\"\"");
@@ -1661,9 +1663,11 @@ char *zphone_engine_get_call_codecs_json(ZPhoneEngine *engine, int call_id) {
                 if (vpt) {
                     const char *vmime = linphone_payload_type_get_mime_type(vpt);
                     int vclk = linphone_payload_type_get_clock_rate(vpt);
+                    char vbuf[64];
                     sb_append(&sb, ",\"video_codec\":");
                     sb_append_json_str(&sb, vmime ? vmime : "");
-                    sb_appendf(&sb, ",\"video_clock\":%d", vclk);
+                    snprintf(vbuf, sizeof(vbuf), ",\"video_clock\":%d", vclk);
+                    sb_append(&sb, vbuf);
                 } else {
                     sb_append(&sb, ",\"video_codec\":\"\",\"video_clock\":0");
                 }
