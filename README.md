@@ -65,7 +65,7 @@
 1. Скачайте `zphone_*_amd64.deb` со страницы [Releases](https://github.com/liberioroberto0-stack/zphone/releases).
 2. Установите через `apt` (все runtime-зависимости — `liblinphone11t64`, `libmediastreamer13t64`, `libbzrtp1`, GTK 4, Libadwaita, GStreamer — подтянутся автоматически):
    ```bash
-   sudo apt install ./zphone_1.2.18-1_amd64.deb
+   sudo apt install ./zphone_1.2.19-1_amd64.deb
    ```
 3. Запуск из меню приложений (**ZPhone**) или из терминала:
    ```bash
@@ -168,8 +168,8 @@ zphone/
 Workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) при каждом `git push` в `main` собирает и проверяет все три платформы (с кэшированием `liblinphone-sdk` для Windows, `pip` и `Gradle`).
 При отправке тега `v*` автоматически создаётся **GitHub Release** со всеми артефактами:
 ```bash
-git tag -a v1.2.18 -m "Release v1.2.18"
-git push origin v1.2.18
+git tag -a v1.2.19 -m "Release v1.2.19"
+git push origin v1.2.19
 ```
 
 ---

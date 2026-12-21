@@ -390,10 +390,19 @@ class SipCoreManager(private val appContext: Context) {
 
             val ui = buildCallUi(call, state)
             if (state == Call.State.IncomingReceived || state == Call.State.PushIncomingReceived) {
+                try {
+                    core.stopRinging()
+                } catch (_: Exception) {
+                }
                 acquireCallAudioFocus(forCommunication = false)
                 _incomingCall.value = ui
                 onIncomingCallAlert?.invoke(ui)
-            } else if (_incomingCall.value?.callId == cid && state != Call.State.IncomingEarlyMedia) {
+            } else if (state == Call.State.IncomingEarlyMedia) {
+                try {
+                    core.stopRinging()
+                } catch (_: Exception) {
+                }
+            } else if (_incomingCall.value?.callId == cid) {
                 _incomingCall.value = null
                 onStopRingingAlert?.invoke()
             }
@@ -491,13 +500,19 @@ class SipCoreManager(private val appContext: Context) {
         val factory = Factory.instance()
         val rcFile = File(appContext.filesDir, "linphonerc").absolutePath
         val c = factory.createCore(rcFile, null, appContext)
-        c.setUserAgent("ZPhone-Android", "1.2.0")
+        c.setUserAgent("ZPhone-Android", BuildConfig.VERSION_NAME)
         c.isDnsSrvEnabled = true
         c.isEchoCancellationEnabled = true
         c.isAutoIterateEnabled = true
-        // Disable liblinphone's internal earpiece ringtone so ZPhoneService plays the system loudspeaker ringtone
-        c.isNativeRingingEnabled = true
+        // Completely disable liblinphone's own ringing (both native and built-in file)
+        // so ONLY ZPhoneService's loudspeaker system ringtone plays on incoming calls.
+        c.isNativeRingingEnabled = false
         c.ring = null
+        c.setRingDuringIncomingEarlyMedia(false)
+        try {
+            c.config.setString("sound", "local_ring", "")
+        } catch (_: Exception) {
+        }
 
         // ZRTP secrets cache & default ZRTP encryption
         c.zrtpSecretsFile = File(appContext.filesDir, "zrtp_secrets.db").absolutePath
