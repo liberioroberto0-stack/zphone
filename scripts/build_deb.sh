@@ -114,10 +114,10 @@ install -m 0644 "$ROOT_DIR/README.md" "$STAGE/usr/share/doc/zphone/README.md"
 cat > "$STAGE/usr/share/doc/zphone/copyright" <<'EOF'
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: ZPhone
-License: GPL-3.0-or-later
+License: AGPL-3.0-or-later
 
 Files: *
-Copyright: 2026 ZPhone Contributors
+Copyright: 2026 Halt
 License: GPL-3.0-or-later
 EOF
 chmod 0644 "$STAGE/usr/share/doc/zphone/copyright"

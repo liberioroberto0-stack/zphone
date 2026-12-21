@@ -168,6 +168,13 @@ zphone/
 Workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) при каждом `git push` в `main` собирает и проверяет все три платформы (с кэшированием `liblinphone-sdk` для Windows, `pip` и `Gradle`).
 При отправке тега `v*` автоматически создаётся **GitHub Release** со всеми артефактами:
 ```bash
-git tag -a v1.2.7 -m "Release v1.2.7"
-git push origin v1.2.7
+git tag -a v1.2.18 -m "Release v1.2.18"
+git push origin v1.2.18
 ```
+
+---
+
+## Авторство и лицензия
+
+- **Создатель:** Halt (`Copyright (c) 2026 Halt`)
+- **Лицензия:** [GNU AGPL-3.0-or-later](LICENSE) (совместима с `linphone-sdk` / `mediastreamer2` AGPL-3.0 и `libopus` BSD-3-Clause).
