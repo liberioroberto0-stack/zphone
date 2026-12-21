@@ -8,7 +8,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Chat
@@ -145,6 +147,8 @@ fun ZPhoneRoot(mgr: SipCoreManager) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(pad)
+                .consumeWindowInsets(pad)
+                .imePadding()
         ) {
             if (incomingCall != null) {
                 IncomingCallBanner(
