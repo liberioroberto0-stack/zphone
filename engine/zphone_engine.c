@@ -1635,6 +1635,45 @@ int zphone_engine_is_call_using_opus(ZPhoneEngine *engine, int call_id) {
     return (m && zphone_strcasecmp(m, "opus") == 0) ? 1 : 0;
 }
 
+char *zphone_engine_get_call_codecs_json(ZPhoneEngine *engine, int call_id) {
+    StrBuf sb = {0};
+    sb_append(&sb, "{");
+    if (engine && engine->core) {
+        CallSlot *slot = find_call_slot_by_id(engine, call_id);
+        if (slot && slot->call) {
+            const LinphoneCallParams *cp = linphone_call_get_current_params(slot->call);
+            if (cp) {
+                const LinphonePayloadType *apt = linphone_call_params_get_used_audio_payload_type(cp);
+                if (apt) {
+                    const char *mime = linphone_payload_type_get_mime_type(apt);
+                    int clk = linphone_payload_type_get_clock_rate(apt);
+                    int ch = linphone_payload_type_get_channels(apt);
+                    const char *fmtp = linphone_payload_type_get_send_fmtp(apt);
+                    if (!fmtp || !fmtp[0]) fmtp = linphone_payload_type_get_recv_fmtp(apt);
+                    sb_append(&sb, "\"audio_codec\":");
+                    sb_append_json_str(&sb, mime ? mime : "");
+                    sb_appendf(&sb, ",\"audio_clock\":%d,\"audio_channels\":%d,\"audio_fmtp\":", clk, ch);
+                    sb_append_json_str(&sb, fmtp ? fmtp : "");
+                } else {
+                    sb_append(&sb, "\"audio_codec\":\"\",\"audio_clock\":0,\"audio_channels\":0,\"audio_fmtp\":\"\"");
+                }
+                const LinphonePayloadType *vpt = linphone_call_params_get_used_video_payload_type(cp);
+                if (vpt) {
+                    const char *vmime = linphone_payload_type_get_mime_type(vpt);
+                    int vclk = linphone_payload_type_get_clock_rate(vpt);
+                    sb_append(&sb, ",\"video_codec\":");
+                    sb_append_json_str(&sb, vmime ? vmime : "");
+                    sb_appendf(&sb, ",\"video_clock\":%d", vclk);
+                } else {
+                    sb_append(&sb, ",\"video_codec\":\"\",\"video_clock\":0");
+                }
+            }
+        }
+    }
+    sb_append(&sb, "}");
+    return sb.data;
+}
+
 void zphone_engine_free_string(char *str) {
     free(str);
 }

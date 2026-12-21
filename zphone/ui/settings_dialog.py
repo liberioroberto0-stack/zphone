@@ -355,6 +355,9 @@ class SettingsDialog(Adw.PreferencesWindow):
         in_labels = [f"{d.name} ({d.driver})" if d.driver else d.name for d in cap_devs] or ["По умолчанию"]
         self.in_row = Adw.ComboRow(title="Микрофон", model=Gtk.StringList.new(in_labels))
         saved_in = self.controller.storage.get_setting("audio_input_id", "")
+        if not saved_in:
+            def_in = self.controller.pick_default_audio_device(audio_devs, is_capture=True)
+            saved_in = def_in.id if def_in else ""
         for idx, d in enumerate(cap_devs):
             if d.id == saved_in:
                 self.in_row.set_selected(idx)
@@ -365,6 +368,9 @@ class SettingsDialog(Adw.PreferencesWindow):
         out_labels = [f"{d.name} ({d.driver})" if d.driver else d.name for d in play_devs] or ["По умолчанию"]
         self.out_row = Adw.ComboRow(title="Динамики / Наушники", model=Gtk.StringList.new(out_labels))
         saved_out = self.controller.storage.get_setting("audio_output_id", "")
+        if not saved_out:
+            def_out = self.controller.pick_default_audio_device(audio_devs, is_capture=False)
+            saved_out = def_out.id if def_out else ""
         for idx, d in enumerate(play_devs):
             if d.id == saved_out:
                 self.out_row.set_selected(idx)
@@ -374,6 +380,9 @@ class SettingsDialog(Adw.PreferencesWindow):
 
         self.ring_row = Adw.ComboRow(title="Устройство звонка (рингтон)", model=Gtk.StringList.new(out_labels))
         saved_ring = self.controller.storage.get_setting("audio_ringer_id", "")
+        if not saved_ring:
+            def_ring = self.controller.pick_default_audio_device(audio_devs, is_capture=False)
+            saved_ring = def_ring.id if def_ring else ""
         for idx, d in enumerate(play_devs):
             if d.id == saved_ring:
                 self.ring_row.set_selected(idx)

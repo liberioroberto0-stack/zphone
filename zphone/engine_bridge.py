@@ -410,6 +410,9 @@ class NativeEngine:
         if hasattr(L, "zphone_engine_is_call_using_opus"):
             L.zphone_engine_is_call_using_opus.argtypes = [ctypes.c_void_p, ctypes.c_int]
             L.zphone_engine_is_call_using_opus.restype = ctypes.c_int
+        if hasattr(L, "zphone_engine_get_call_codecs_json"):
+            L.zphone_engine_get_call_codecs_json.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            L.zphone_engine_get_call_codecs_json.restype = ctypes.c_void_p
 
         L.zphone_engine_free_string.argtypes = [ctypes.c_void_p]
 
@@ -695,6 +698,20 @@ class NativeEngine:
         if hasattr(self.lib, "zphone_engine_is_call_using_opus"):
             return bool(self.lib.zphone_engine_is_call_using_opus(self._handle, int(call_id)))
         return False
+
+    def get_call_codecs(self, call_id: int) -> Dict[str, Any]:
+        if not hasattr(self.lib, "zphone_engine_get_call_codecs_json"):
+            return {}
+        ptr = self.lib.zphone_engine_get_call_codecs_json(self._handle, int(call_id))
+        if not ptr:
+            return {}
+        try:
+            raw = ctypes.cast(ptr, ctypes.c_char_p).value
+            return json.loads(raw.decode("utf-8", errors="replace")) if raw else {}
+        except Exception:
+            return {}
+        finally:
+            self.lib.zphone_engine_free_string(ptr)
 
     def poll_video_frame(self, stream_kind: int) -> Optional[Tuple[bytes, int, int, int]]:
         buf = self._frame_bufs[stream_kind]
@@ -1042,6 +1059,17 @@ class DemoEngine:
     def is_call_using_opus(self, call_id: int) -> bool:
         return any(c.mime.lower() == "opus" and c.enabled for c in self._demo_codecs)
 
+    def get_call_codecs(self, call_id: int) -> Dict[str, Any]:
+        ac = next((c for c in self._demo_codecs if not c.is_video and c.enabled), None)
+        return {
+            "audio_codec": ac.mime if ac else "opus",
+            "audio_clock": ac.clock_rate if ac else 48000,
+            "audio_channels": ac.channels if ac else 2,
+            "audio_fmtp": "useinbandfec=1",
+            "video_codec": "",
+            "video_clock": 0,
+        }
+
     def poll_video_frame(self, stream_kind: int) -> Optional[Tuple[bytes, int, int, int]]:
         has_video_call = any(
             c["state"] == "streams_running" and c["video"] for c in self._calls.values()
@@ -1205,26 +1233,48 @@ class PhoneController:
         return accounts
 
     # Devices & settings
+    @staticmethod
+    def pick_default_audio_device(devs: List[AudioDevice], is_capture: bool) -> Optional[AudioDevice]:
+        filtered = [d for d in devs if (d.can_capture if is_capture else d.can_play)]
+        if not filtered:
+            return None
+        if sys.platform == "win32":
+            return next((d for d in filtered if d.driver.lower() == "wasapi"), filtered[0])
+        # On Linux, prefer ALSA: default (avoids PulseAudio backend hissing/resampling artifacts),
+        # then any ALSA device, then PipeWire / PulseAudio.
+        alsa_default = next(
+            (d for d in filtered if d.driver.lower() == "alsa" and d.name.lower() == "default"),
+            None,
+        )
+        if alsa_default:
+            return alsa_default
+        alsa_any = next((d for d in filtered if d.driver.lower() == "alsa"), None)
+        if alsa_any:
+            return alsa_any
+        pw_pa = next((d for d in filtered if d.driver.lower() in ("pipewire", "pulseaudio")), None)
+        return pw_pa or filtered[0]
+
     def apply_saved_devices(self) -> None:
         in_dev = self.storage.get_setting("audio_input_id", "")
         out_dev = self.storage.get_setting("audio_output_id", "")
         ring_dev = self.storage.get_setting("audio_ringer_id", "")
         vid_dev = self.storage.get_setting("video_device", "")
 
-        # Auto-select preferred driver (PulseAudio on Linux, WASAPI on Windows) when not set yet
-        if not in_dev or not out_dev:
+        # Auto-select preferred driver (ALSA: default on Linux, WASAPI on Windows) when not set yet
+        if not in_dev or not out_dev or not ring_dev:
             devs = self.engine.get_audio_devices()
-            pref_drivers = ("wasapi",) if sys.platform == "win32" else ("pulseaudio", "pipewire")
             if not in_dev:
-                cap = [d for d in devs if d.can_capture]
-                best = next((d for d in cap if d.driver.lower() in pref_drivers), cap[0] if cap else None)
+                best = self.pick_default_audio_device(devs, is_capture=True)
                 if best:
                     in_dev = best.id
             if not out_dev:
-                play = [d for d in devs if d.can_play]
-                best = next((d for d in play if d.driver.lower() in pref_drivers), play[0] if play else None)
+                best = self.pick_default_audio_device(devs, is_capture=False)
                 if best:
                     out_dev = best.id
+            if not ring_dev:
+                best = self.pick_default_audio_device(devs, is_capture=False)
+                if best:
+                    ring_dev = best.id
 
         if in_dev:
             self.engine.set_audio_input(in_dev)
@@ -1630,6 +1680,9 @@ class PhoneController:
             if state in ("connected", "streams_running") and call.connected_at is None:
                 call.connected_at = int(time.time())
 
+            if state in ("connected", "streams_running", "updating"):
+                self._refresh_call_codecs(call)
+
             if state in ("connected", "streams_running"):
                 self._start_opus_limit_timer_if_needed(call_id)
             elif state in ("end", "error", "released") and self._limited_call_id == call_id:
@@ -1700,6 +1753,24 @@ class PhoneController:
         self.emit("call_encryption_changed", call)
         self.emit("calls_changed")
 
+    def _refresh_call_codecs(self, call: ActiveCall) -> None:
+        get_fn = getattr(self.engine, "get_call_codecs", None)
+        if not get_fn:
+            return
+        info = get_fn(call.call_id) or {}
+        mime = (info.get("audio_codec") or "").strip()
+        clk = int(info.get("audio_clock") or 0)
+        fmtp = (info.get("audio_fmtp") or "").strip()
+        if mime:
+            khz = f" {clk // 1000} кГц" if clk >= 1000 else (f" {clk} Гц" if clk > 0 else "")
+            dred_tag = " (DRED)" if mime.lower() == "opus" and self.has_opus_dred() and self.get_opus_settings()["dred"] else ""
+            call.audio_codec = f"{mime.upper()}{khz}{dred_tag}"
+        if fmtp:
+            call.audio_fmtp = fmtp
+        vmime = (info.get("video_codec") or "").strip()
+        if vmime:
+            call.video_codec = vmime.upper()
+
     def _handle_call_stats(
         self,
         call_id: int,
@@ -1715,6 +1786,7 @@ class PhoneController:
         call = self.active_calls.get(call_id)
         if not call:
             return
+        self._refresh_call_codecs(call)
         call.duration_sec = duration_sec
         call.rtt_ms = rtt_ms
         call.loss_rate = loss_rate

@@ -326,6 +326,8 @@ class CallView(Gtk.Box):
         if call.connected_at:
             dur = max(dur, int(time.time()) - call.connected_at)
         parts = [format_duration(dur)]
+        if call.audio_codec:
+            parts.append(call.audio_codec)
         if call.rtt_ms > 0:
             parts.append(f"RTT {call.rtt_ms:.0f}ms")
         if call.jitter_ms > 0:
@@ -373,6 +375,8 @@ class CallView(Gtk.Box):
         self.peer_name_label.set_label(call.remote_name or call.remote_uri)
         self.peer_uri_label.set_label(call.remote_uri)
         st_ru = STATE_RU.get(call.state, call.state)
+        if call.audio_codec:
+            st_ru += f"  •  {call.audio_codec}"
         if call.is_recording:
             st_ru += "  •  ● ЗАПИСЬ"
         self.call_status_label.set_label(st_ru)
@@ -539,12 +543,19 @@ class CallView(Gtk.Box):
                 f"Собеседник: {c.remote_name} ({c.remote_uri})",
                 f"Состояние: {STATE_RU.get(c.state, c.state)}",
                 f"Длительность: {format_duration(dur)}",
+                f"Аудиокодек: {c.audio_codec or '—'}",
+            ]
+            if c.audio_fmtp:
+                lines.append(f"FMTP: {c.audio_fmtp}")
+            if c.video_codec:
+                lines.append(f"Видеокодек: {c.video_codec}")
+            lines.extend([
                 f"RTT (задержка): {c.rtt_ms:.1f} мс",
                 f"Jitter: {c.jitter_ms:.1f} мс",
                 f"Потери пакетов: {c.loss_rate:.1f} %",
                 f"Битрейт: ↓ {c.down_kbps:.1f} / ↑ {c.up_kbps:.1f} кбит/с",
                 f"Шифрование: {c.encryption_mode}{' (SAS подтверждён)' if c.sas_verified else ''}",
-            ]
+            ])
             if c.cipher_algo or c.key_agreement:
                 lines.append(f"ZRTP: {c.cipher_algo} / {c.key_agreement}")
             lbl.set_label("\n".join(lines))

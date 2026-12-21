@@ -624,6 +624,8 @@ class ZPhoneQtWindow(QMainWindow):
         if call.connected_at:
             dur = max(dur, int(time.time()) - call.connected_at)
         parts = [format_duration(dur)]
+        if call.audio_codec:
+            parts.append(call.audio_codec)
         if call.rtt_ms > 0:
             parts.append(f"RTT {call.rtt_ms:.0f}ms")
         if call.jitter_ms > 0:
@@ -705,12 +707,19 @@ class ZPhoneQtWindow(QMainWindow):
             f"Собеседник: {call.remote_name} ({call.remote_uri})",
             f"Состояние: {STATE_RU.get(call.state, call.state)}",
             f"Длительность: {format_duration(dur)}",
+            f"Аудиокодек: {call.audio_codec or '—'}",
+        ]
+        if call.audio_fmtp:
+            lines.append(f"FMTP: {call.audio_fmtp}")
+        if call.video_codec:
+            lines.append(f"Видеокодек: {call.video_codec}")
+        lines.extend([
             f"RTT: {call.rtt_ms:.1f} мс",
             f"Jitter: {call.jitter_ms:.1f} мс",
             f"Потери пакетов: {call.loss_rate:.1f}%",
             f"Битрейт: ↓{call.down_kbps:.1f} / ↑{call.up_kbps:.1f} кбит/с",
             f"Шифрование: {call.encryption_mode}{' (SAS ✓)' if call.sas_verified else ''}",
-        ]
+        ])
         if call.cipher_algo or call.key_agreement:
             lines.append(f"ZRTP: {call.cipher_algo} / {call.key_agreement}")
         QMessageBox.information(self, "Статистика звонка", "\n".join(lines))

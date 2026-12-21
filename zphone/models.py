@@ -191,6 +191,9 @@ class ActiveCall:
     jitter_ms: float = 0.0
     down_kbps: float = 0.0
     up_kbps: float = 0.0
+    audio_codec: str = ""
+    audio_fmtp: str = ""
+    video_codec: str = ""
     last_message: str = ""
     logged: bool = False
 

@@ -211,6 +211,7 @@ ZPHONE_API void  zphone_engine_set_opus_params_ex(
 );
 ZPHONE_API int   zphone_engine_has_opus_dred(void);
 ZPHONE_API int   zphone_engine_is_call_using_opus(ZPhoneEngine *engine, int call_id);
+ZPHONE_API char *zphone_engine_get_call_codecs_json(ZPhoneEngine *engine, int call_id);
 
 ZPHONE_API void  zphone_engine_free_string(char *str);
 
