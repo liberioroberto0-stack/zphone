@@ -477,15 +477,23 @@ class ZPhoneQtWindow(QMainWindow):
         vid_row.addWidget(self.local_pip_lbl, 0, Qt.AlignBottom)
         ac.addLayout(vid_row, 1)
 
-        # DTMF drawer
+        # DTMF 4x4 keypad (0-9, A-D, *, #)
         self.dtmf_box = QWidget()
-        d_lay = QHBoxLayout(self.dtmf_box)
-        d_lay.setContentsMargins(0, 0, 0, 0)
-        for ch in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"]:
-            b = QPushButton(ch)
-            b.setFixedWidth(30)
-            b.clicked.connect(lambda _=False, c=ch: self._send_dtmf(c))
-            d_lay.addWidget(b)
+        d_grid = QGridLayout(self.dtmf_box)
+        d_grid.setContentsMargins(0, 4, 0, 4)
+        d_grid.setSpacing(6)
+        dtmf_rows = [
+            ["1", "2", "3", "A"],
+            ["4", "5", "6", "B"],
+            ["7", "8", "9", "C"],
+            ["*", "0", "#", "D"],
+        ]
+        for r_idx, row in enumerate(dtmf_rows):
+            for c_idx, ch in enumerate(row):
+                b = QPushButton(ch)
+                b.setMinimumHeight(34)
+                b.clicked.connect(lambda _=False, c=ch: self._send_dtmf(c))
+                d_grid.addWidget(b, r_idx, c_idx)
         self.dtmf_box.setVisible(False)
         ac.addWidget(self.dtmf_box)
 

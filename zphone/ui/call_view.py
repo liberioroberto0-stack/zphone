@@ -187,17 +187,24 @@ class CallView(Gtk.Box):
 
         self.active_container.append(stage_overlay)
 
-        # Collapsible DTMF drawer
+        # Collapsible DTMF 4x4 keypad (0-9, A-D, *, #)
         self.dtmf_revealer = Gtk.Revealer()
         self.dtmf_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_UP)
-        dtmf_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        dtmf_box.set_halign(Gtk.Align.CENTER)
-        for ch in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"]:
-            b = Gtk.Button(label=ch)
-            b.set_size_request(38, 36)
-            b.connect("clicked", self._on_dtmf_clicked, ch)
-            dtmf_box.append(b)
-        self.dtmf_revealer.set_child(dtmf_box)
+        dtmf_grid = Gtk.Grid(row_spacing=6, column_spacing=6)
+        dtmf_grid.set_halign(Gtk.Align.CENTER)
+        dtmf_rows = [
+            ["1", "2", "3", "A"],
+            ["4", "5", "6", "B"],
+            ["7", "8", "9", "C"],
+            ["*", "0", "#", "D"],
+        ]
+        for r_idx, row in enumerate(dtmf_rows):
+            for c_idx, ch in enumerate(row):
+                b = Gtk.Button(label=ch)
+                b.set_size_request(52, 36)
+                b.connect("clicked", self._on_dtmf_clicked, ch)
+                dtmf_grid.attach(b, c_idx, r_idx, 1, 1)
+        self.dtmf_revealer.set_child(dtmf_grid)
         self.active_container.append(self.dtmf_revealer)
 
         # Call control dock

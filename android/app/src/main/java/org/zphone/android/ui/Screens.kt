@@ -339,6 +339,7 @@ fun DialerScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
 @Composable
 fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
     var showDtmf by remember { mutableStateOf(false) }
+    var dtmfBuffer by remember(call.callId) { mutableStateOf("") }
     var showTransfer by remember { mutableStateOf(false) }
     var showStats by remember { mutableStateOf(false) }
     var stats by remember { mutableStateOf<CallStatsUi?>(null) }
@@ -478,13 +479,66 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (showDtmf) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+                val dtmfRows = listOf(
+                    listOf('1', '2', '3', 'A'),
+                    listOf('4', '5', '6', 'B'),
+                    listOf('7', '8', '9', 'C'),
+                    listOf('*', '0', '#', 'D')
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf('1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#').forEach { ch ->
-                        TextButton(onClick = { mgr.sendDtmf(ch) }) {
-                            Text(ch.toString(), color = Color.White, fontWeight = FontWeight.Bold)
+                    if (dtmfBuffer.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "DTMF: $dtmfBuffer",
+                                color = Color(0xFFD0D7E2),
+                                fontSize = 13.sp,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1
+                            )
+                            TextButton(onClick = { dtmfBuffer = "" }) {
+                                Text("Очистить", fontSize = 11.sp, color = Color(0xFF9AA4B2))
+                            }
+                        }
+                    }
+                    dtmfRows.forEach { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            row.forEach { ch ->
+                                val isLetter = ch in 'A'..'D'
+                                Button(
+                                    onClick = {
+                                        mgr.sendDtmf(ch)
+                                        dtmfBuffer = (dtmfBuffer + ch).takeLast(24)
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isLetter) Color(0xFF283449) else Color(0xFF252A34),
+                                        contentColor = if (isLetter) Color(0xFF8AB4F8) else Color.White
+                                    )
+                                ) {
+                                    Text(
+                                        ch.toString(),
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -528,7 +582,11 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                     )
                 }
                 IconButton(onClick = { showDtmf = !showDtmf }) {
-                    Icon(Icons.Default.Dialpad, contentDescription = "DTMF", tint = Color.White)
+                    Icon(
+                        Icons.Default.Dialpad,
+                        contentDescription = "DTMF",
+                        tint = if (showDtmf) Color(0xFF3584E4) else Color.White
+                    )
                 }
                 IconButton(onClick = {
                     showStats = !showStats
@@ -999,9 +1057,9 @@ fun SettingsScreen(mgr: SipCoreManager) {
     var activationFeedback by remember { mutableStateOf("") }
     val currentVersion = remember {
         try {
-            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.9"
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.10"
         } catch (_: Exception) {
-            "1.2.9"
+            "1.2.10"
         }
     }
 
