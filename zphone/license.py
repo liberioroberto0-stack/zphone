@@ -7,6 +7,7 @@ so scripts/zphone_keygen.py works across Android, Linux, and Windows.
 from __future__ import annotations
 
 import base64
+import datetime
 import hashlib
 import json
 import os
@@ -16,11 +17,12 @@ import tempfile
 import urllib.request
 import uuid
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 from . import LICENSE_PUBLIC_KEY_B64, OPUS_CALL_LIMIT_SEC
 
 KEY_PREFIX = "ZPH1-"
+KEY_PREFIX_V2 = "ZPH2-"
 SETTING_LICENSE_KEY = "license_activation_key"
 SETTING_REVOKED_HASHES = "license_revoked_hashes"
 REVOCATION_URL = "https://raw.githubusercontent.com/liberioroberto0-stack/zphone/main/revoked_devices.json"
@@ -115,13 +117,41 @@ def _verify_with_openssl(pub_der: bytes, payload: bytes, sig_der: bytes) -> bool
         return False
 
 
-def verify_key_for_device(raw_device_id: str, raw_license_key: str) -> bool:
+def parse_key_expiry(raw_license_key: str) -> Optional[datetime.date]:
+    """Return expiry date for ZPH2-YYYYMMDD-... keys, or None for perpetual ZPH1 keys."""
+    cleaned = "".join(raw_license_key.strip().split())
+    if not cleaned.startswith(KEY_PREFIX_V2):
+        return None
+    parts = cleaned.split("-", 2)
+    if len(parts) != 3 or len(parts[1]) != 8 or not parts[1].isdigit():
+        return None
+    try:
+        return datetime.date(int(parts[1][0:4]), int(parts[1][4:6]), int(parts[1][6:8]))
+    except ValueError:
+        return None
+
+
+def verify_key_for_device(raw_device_id: str, raw_license_key: str, check_expiry: bool = True) -> bool:
     if not LICENSE_PUBLIC_KEY_B64:
         return False
     cleaned = "".join(raw_license_key.strip().split())
-    if not cleaned.startswith(KEY_PREFIX):
+    if cleaned.startswith(KEY_PREFIX):
+        b64 = cleaned[len(KEY_PREFIX) :]
+        payload = f"ZPHONE-UNLOCK:{raw_device_id.upper()}".encode("utf-8")
+    elif cleaned.startswith(KEY_PREFIX_V2):
+        parts = cleaned.split("-", 2)
+        if len(parts) != 3 or len(parts[1]) != 8 or not parts[1].isdigit():
+            return False
+        exp_str, b64 = parts[1], parts[2]
+        exp_date = parse_key_expiry(cleaned)
+        if exp_date is None:
+            return False
+        if check_expiry and datetime.date.today() > exp_date:
+            return False
+        payload = f"ZPHONE-UNLOCK:{raw_device_id.upper()}:{exp_str}".encode("utf-8")
+    else:
         return False
-    b64 = cleaned[len(KEY_PREFIX) :]
+
     if len(b64) < 40:
         return False
     pad = "=" * ((4 - len(b64) % 4) % 4)
@@ -131,11 +161,18 @@ def verify_key_for_device(raw_device_id: str, raw_license_key: str) -> bool:
     except Exception:
         return False
 
-    payload = f"ZPHONE-UNLOCK:{raw_device_id.upper()}".encode("utf-8")
     res = _verify_with_cryptography(pub_der, payload, sig_der)
     if res is not None:
         return res
     return _verify_with_openssl(pub_der, payload, sig_der)
+
+
+def get_expiry_label(storage) -> str:
+    saved = storage.get_setting(SETTING_LICENSE_KEY, "")
+    exp = parse_key_expiry(saved)
+    if exp is None:
+        return ""
+    return exp.strftime("%d.%m.%Y")
 
 
 def get_device_id_sha256(raw_device_id: Optional[str] = None) -> str:

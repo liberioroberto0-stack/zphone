@@ -13,15 +13,20 @@ import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Offline ECDSA P-256 (SHA256withECDSA) activation manager bound to Android Device ID,
+ * supporting both perpetual (ZPH1-) and time-limited (ZPH2-YYYYMMDD-) keys,
  * with optional GitHub SHA-256 revocation list sync.
  */
 object LicenseManager {
     private const val SETTING_LICENSE_KEY = "license_activation_key"
     private const val SETTING_REVOKED_HASHES = "license_revoked_hashes"
     private const val KEY_PREFIX = "ZPH1-"
+    private const val KEY_PREFIX_V2 = "ZPH2-"
     private const val REVOCATION_URL =
         "https://raw.githubusercontent.com/liberioroberto0-stack/zphone/main/revoked_devices.json"
 
@@ -113,14 +118,41 @@ object LicenseManager {
         db.setSetting(SETTING_LICENSE_KEY, "")
     }
 
-    fun verifyKeyForDevice(rawDeviceId: String, rawLicenseKey: String): Boolean {
+    fun getExpiryLabel(db: ZPhoneDb): String {
+        val cleaned = db.getSetting(SETTING_LICENSE_KEY, "").trim().filterNot { it.isWhitespace() }
+        if (!cleaned.startsWith(KEY_PREFIX_V2)) return ""
+        val parts = cleaned.split("-", limit = 3)
+        if (parts.size != 3 || parts[1].length != 8 || !parts[1].all { it.isDigit() }) return ""
+        val y = parts[1].substring(0, 4)
+        val m = parts[1].substring(4, 6)
+        val d = parts[1].substring(6, 8)
+        return "$d.$m.$y"
+    }
+
+    fun verifyKeyForDevice(rawDeviceId: String, rawLicenseKey: String, checkExpiry: Boolean = true): Boolean {
         val pubB64 = BuildConfig.LICENSE_PUBLIC_KEY_B64
         if (pubB64.isBlank()) return false
 
         val cleaned = rawLicenseKey.trim().filterNot { it.isWhitespace() }
-        if (!cleaned.startsWith(KEY_PREFIX)) return false
+        val sigB64: String
+        val payloadStr: String
+        if (cleaned.startsWith(KEY_PREFIX)) {
+            sigB64 = cleaned.removePrefix(KEY_PREFIX)
+            payloadStr = "ZPHONE-UNLOCK:${rawDeviceId.uppercase()}"
+        } else if (cleaned.startsWith(KEY_PREFIX_V2)) {
+            val parts = cleaned.split("-", limit = 3)
+            if (parts.size != 3 || parts[1].length != 8 || !parts[1].all { it.isDigit() }) return false
+            val expStr = parts[1]
+            sigB64 = parts[2]
+            if (checkExpiry) {
+                val todayStr = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                if (todayStr > expStr) return false
+            }
+            payloadStr = "ZPHONE-UNLOCK:${rawDeviceId.uppercase()}:$expStr"
+        } else {
+            return false
+        }
 
-        val sigB64 = cleaned.removePrefix(KEY_PREFIX)
         if (sigB64.length < 40) return false
 
         return try {
@@ -130,7 +162,7 @@ object LicenseManager {
             )
             val pubBytes = Base64.decode(pubB64, Base64.DEFAULT)
             val pubKey = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(pubBytes))
-            val payload = "ZPHONE-UNLOCK:${rawDeviceId.uppercase()}".toByteArray(Charsets.UTF_8)
+            val payload = payloadStr.toByteArray(Charsets.UTF_8)
 
             val verifier = Signature.getInstance("SHA256withECDSA")
             verifier.initVerify(pubKey)
