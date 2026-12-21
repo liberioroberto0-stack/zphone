@@ -1,6 +1,11 @@
 package org.zphone.android.sip
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.system.Os
@@ -83,6 +88,133 @@ class SipCoreManager(private val appContext: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var limitTimerRunnable: Runnable? = null
     private var limitedCallId: String? = null
+
+    private val audioManager: AudioManager by lazy {
+        appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var speakerRequested: Boolean = false
+
+    private fun acquireCallAudioFocus(forCommunication: Boolean) {
+        try {
+            if (audioFocusRequest == null) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(
+                        if (forCommunication) AudioAttributes.USAGE_VOICE_COMMUNICATION
+                        else AudioAttributes.USAGE_NOTIFICATION_RINGTONE
+                    )
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(false)
+                    .setWillPauseWhenDucked(true)
+                    .setOnAudioFocusChangeListener { }
+                    .build()
+                audioManager.requestAudioFocus(req)
+                audioFocusRequest = req
+            }
+            if (forCommunication && audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseCallAudioFocus() {
+        speakerRequested = false
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                audioManager.clearCommunicationDevice()
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.stopBluetoothSco()
+                @Suppress("DEPRECATION")
+                audioManager.isBluetoothScoOn = false
+                @Suppress("DEPRECATION")
+                audioManager.isSpeakerphoneOn = false
+            }
+            audioManager.mode = AudioManager.MODE_NORMAL
+            audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+            audioFocusRequest = null
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun routeAudioForCall(call: Call, toSpeaker: Boolean) {
+        val c = core ?: return
+        speakerRequested = toSpeaker
+        acquireCallAudioFocus(forCommunication = true)
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val avail = audioManager.availableCommunicationDevices
+                val targetSysDev: AudioDeviceInfo? = if (toSpeaker) {
+                    avail.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                } else {
+                    val preferredOrder = listOf(
+                        AudioDeviceInfo.TYPE_BLE_HEADSET,
+                        AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                        AudioDeviceInfo.TYPE_USB_HEADSET,
+                        AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                        AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                        AudioDeviceInfo.TYPE_HEARING_AID,
+                        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                    )
+                    preferredOrder.firstNotNullOfOrNull { t -> avail.firstOrNull { it.type == t } }
+                }
+                if (targetSysDev != null) {
+                    audioManager.setCommunicationDevice(targetSysDev)
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                if (toSpeaker) {
+                    audioManager.stopBluetoothSco()
+                    audioManager.isBluetoothScoOn = false
+                    audioManager.isSpeakerphoneOn = true
+                } else {
+                    audioManager.isSpeakerphoneOn = false
+                    val hasBt = c.extendedAudioDevices.any { it.type == AudioDevice.Type.Bluetooth }
+                    if (hasBt) {
+                        audioManager.startBluetoothSco()
+                        audioManager.isBluetoothScoOn = true
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        try {
+            val devs = c.extendedAudioDevices
+            val playDevs = devs.filter { it.hasCapability(AudioDevice.Capabilities.CapabilityPlay) }
+            val recDevs = devs.filter { it.hasCapability(AudioDevice.Capabilities.CapabilityRecord) }
+
+            val outDev = if (toSpeaker) {
+                playDevs.firstOrNull { it.type == AudioDevice.Type.Speaker }
+            } else {
+                playDevs.firstOrNull { it.type == AudioDevice.Type.Bluetooth }
+                    ?: playDevs.firstOrNull { it.type == AudioDevice.Type.HearingAid }
+                    ?: playDevs.firstOrNull { it.type == AudioDevice.Type.Headset }
+                    ?: playDevs.firstOrNull { it.type == AudioDevice.Type.Headphones }
+                    ?: playDevs.firstOrNull { it.type == AudioDevice.Type.Earpiece }
+            }
+            val inDev = if (toSpeaker) {
+                recDevs.firstOrNull { it.type == AudioDevice.Type.Microphone }
+            } else {
+                recDevs.firstOrNull { it.type == AudioDevice.Type.Bluetooth }
+                    ?: recDevs.firstOrNull { it.type == AudioDevice.Type.Headset }
+                    ?: recDevs.firstOrNull { it.type == AudioDevice.Type.Microphone }
+            }
+
+            if (outDev != null) {
+                call.outputAudioDevice = outDev
+            }
+            if (inDev != null) {
+                call.inputAudioDevice = inDev
+            }
+        } catch (_: Exception) {
+        }
+    }
 
     fun getDeviceIdFormatted(): String = LicenseManager.getFormattedDeviceId(appContext)
 
@@ -182,9 +314,15 @@ class SipCoreManager(private val appContext: Context) {
             message: String
         ) {
             val cid = call.callLog.callId ?: call.hashCode().toString()
+            if (state == Call.State.OutgoingInit || state == Call.State.OutgoingProgress) {
+                acquireCallAudioFocus(forCommunication = true)
+                routeAudioForCall(call, speakerRequested)
+            }
+
             if (state == Call.State.Connected || state == Call.State.StreamsRunning || state == Call.State.UpdatedByRemote) {
                 if (!callConnectedAt.containsKey(cid) && (state == Call.State.Connected || state == Call.State.StreamsRunning)) {
                     callConnectedAt[cid] = System.currentTimeMillis() / 1000L
+                    routeAudioForCall(call, speakerRequested)
                 }
                 if (isCallUsingOpus(call) && getOpusDred()) {
                     startCallLimitTimerIfNeeded(call, cid)
@@ -195,6 +333,7 @@ class SipCoreManager(private val appContext: Context) {
 
             val ui = buildCallUi(call, state)
             if (state == Call.State.IncomingReceived || state == Call.State.PushIncomingReceived) {
+                acquireCallAudioFocus(forCommunication = false)
                 _incomingCall.value = ui
                 onIncomingCallAlert?.invoke(ui)
             } else if (_incomingCall.value?.callId == cid && state != Call.State.IncomingEarlyMedia) {
@@ -234,6 +373,7 @@ class SipCoreManager(private val appContext: Context) {
                 }
                 if (core.callsNb == 0) {
                     stopCallLimitTimer()
+                    releaseCallAudioFocus()
                     _activeCall.value = null
                     _incomingCall.value = null
                     onCallEndedAlert?.invoke()
@@ -486,6 +626,7 @@ class SipCoreManager(private val appContext: Context) {
     fun makeCall(rawTarget: String, withVideo: Boolean): Boolean {
         val c = core ?: return false
         _lastCallStatus.value = ""
+        speakerRequested = false
         val trimmed = rawTarget.trim()
         if (trimmed.isEmpty()) return false
 
@@ -530,10 +671,13 @@ class SipCoreManager(private val appContext: Context) {
         val call = c.calls.firstOrNull {
             it.state == Call.State.IncomingReceived || it.state == Call.State.PushIncomingReceived
         } ?: return
+        speakerRequested = false
+        acquireCallAudioFocus(forCommunication = true)
         val params = c.createCallParams(call) ?: return
         params.isAudioEnabled = true
         params.isVideoEnabled = withVideo
         call.acceptWithParams(params)
+        routeAudioForCall(call, toSpeaker = false)
     }
 
     fun declineIncoming() {
@@ -560,12 +704,8 @@ class SipCoreManager(private val appContext: Context) {
     fun toggleSpeaker() {
         val c = core ?: return
         val call = c.currentCall ?: c.calls.firstOrNull() ?: return
-        val isSpk = call.outputAudioDevice?.type == AudioDevice.Type.Speaker
-        val targetType = if (isSpk) AudioDevice.Type.Earpiece else AudioDevice.Type.Speaker
-        val target = c.extendedAudioDevices.firstOrNull { it.type == targetType }
-        if (target != null) {
-            call.outputAudioDevice = target
-        }
+        val isSpk = speakerRequested || call.outputAudioDevice?.type == AudioDevice.Type.Speaker
+        routeAudioForCall(call, toSpeaker = !isSpk)
         _activeCall.value = buildCallUi(call, call.state)
     }
 
@@ -916,7 +1056,7 @@ class SipCoreManager(private val appContext: Context) {
             remoteVideo = call.remoteParams?.isVideoEnabled == true,
             isPaused = state == Call.State.Paused || state == Call.State.Pausing,
             isMuted = core?.isMicEnabled == false,
-            isSpeaker = call.outputAudioDevice?.type == AudioDevice.Type.Speaker,
+            isSpeaker = speakerRequested || call.outputAudioDevice?.type == AudioDevice.Type.Speaker,
             cameraEnabled = call.isCameraEnabled,
             encryptionMode = encName,
             encrypted = enc != MediaEncryption.None,
