@@ -1041,7 +1041,7 @@ class SettingsDialog(Adw.PreferencesWindow):
                 if ok and should_exit:
                     app = Gtk.Application.get_default()
                     GLib.timeout_add(
-                        600,
+                        200,
                         lambda: (app.quit() if app is not None else os._exit(0), False)[1],
                     )
                 else:

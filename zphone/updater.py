@@ -202,11 +202,16 @@ def _apply_linux_deb(deb_path: str) -> Tuple[bool, str, bool]:
         except OSError:
             pass
 
-        # Relaunch updated ZPhone in a new session
+        # Wait for the old single-instance GTK/D-Bus process to exit before launching the new zphone
         zphone_bin = shutil.which("zphone") or "/usr/bin/zphone"
         if os.path.exists(zphone_bin):
+            old_pid = os.getpid()
             subprocess.Popen(
-                [zphone_bin],
+                [
+                    "/bin/sh",
+                    "-c",
+                    f'i=0; while kill -0 {old_pid} 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; exec "{zphone_bin}"',
+                ],
                 start_new_session=True,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
