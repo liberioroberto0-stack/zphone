@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import os
 import platform
 import subprocess
 import tempfile
+import urllib.request
 import uuid
 from pathlib import Path
 from typing import Optional
@@ -20,6 +22,8 @@ from . import LICENSE_PUBLIC_KEY_B64, OPUS_CALL_LIMIT_SEC
 
 KEY_PREFIX = "ZPH1-"
 SETTING_LICENSE_KEY = "license_activation_key"
+SETTING_REVOKED_HASHES = "license_revoked_hashes"
+REVOCATION_URL = "https://raw.githubusercontent.com/liberioroberto0-stack/zphone/main/revoked_devices.json"
 
 
 def _read_machine_seed() -> str:
@@ -134,9 +138,50 @@ def verify_key_for_device(raw_device_id: str, raw_license_key: str) -> bool:
     return _verify_with_openssl(pub_der, payload, sig_der)
 
 
+def get_device_id_sha256(raw_device_id: Optional[str] = None) -> str:
+    raw = (raw_device_id or get_raw_device_id()).strip().upper()
+    norm = "".join(ch for ch in raw if ch.isalnum())
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest().lower()
+
+
+def is_revoked(storage) -> bool:
+    try:
+        raw_json = storage.get_setting(SETTING_REVOKED_HASHES, "[]")
+        hashes = json.loads(raw_json) if raw_json else []
+        if not isinstance(hashes, list):
+            return False
+        my_hash = get_device_id_sha256()
+        return any(isinstance(h, str) and h.strip().lower() == my_hash for h in hashes)
+    except Exception:
+        return False
+
+
+def refresh_revocation_list(storage, timeout: int = 6) -> bool:
+    """Fetch SHA-256 revoked device hashes from GitHub and cache in SQLite."""
+    try:
+        req = urllib.request.Request(
+            REVOCATION_URL,
+            headers={"User-Agent": "ZPhone-LicenseCheck"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status != 200:
+                return False
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        arr = data.get("revoked_sha256")
+        if not isinstance(arr, list):
+            return False
+        cleaned = [str(x).strip().lower() for x in arr if isinstance(x, str) and len(x.strip()) == 64]
+        storage.set_setting(SETTING_REVOKED_HASHES, json.dumps(cleaned))
+        return True
+    except Exception:
+        return False
+
+
 def is_unlocked(storage) -> bool:
     if not has_call_time_limit():
         return True
+    if is_revoked(storage):
+        return False
     saved = storage.get_setting(SETTING_LICENSE_KEY, "")
     if not saved:
         return False
@@ -144,6 +189,8 @@ def is_unlocked(storage) -> bool:
 
 
 def activate(storage, raw_license_key: str) -> bool:
+    if is_revoked(storage):
+        return False
     cleaned = "".join(raw_license_key.strip().split())
     if not verify_key_for_device(get_raw_device_id(), cleaned):
         return False

@@ -1160,7 +1160,19 @@ class PhoneController:
                 print(f"[ZPhone] Listener error on '{event}': {exc}")
 
     # Lifecycle
+    def refresh_revocation_list_async(self) -> None:
+        if self.storage.get_setting("update_check_enabled", "1") != "1":
+            return
+        import threading
+        from . import license as lic
+
+        def _worker():
+            lic.refresh_revocation_list(self.storage)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     def start(self) -> None:
+        self.refresh_revocation_list_async()
         self.engine.set_recordings_dir(str(self.recordings_dir))
         enc = int(self.storage.get_setting("default_encryption", str(ENC_ZRTP)))
         mandatory = self.storage.get_setting("mandatory_encryption", "0") == "1"

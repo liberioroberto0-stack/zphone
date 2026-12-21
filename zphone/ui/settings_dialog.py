@@ -961,6 +961,9 @@ class SettingsDialog(Adw.PreferencesWindow):
         self.upd_action_row.set_subtitle("Проверка...")
 
         def _worker():
+            from .. import license as lic
+
+            lic.refresh_revocation_list(self.controller.storage)
             info = fetch_latest_release(__version__)
 
             def _apply():

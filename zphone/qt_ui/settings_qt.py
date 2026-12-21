@@ -864,6 +864,9 @@ class SettingsDialogQt(QDialog):
         self.upd_status_lbl.setText("Проверка...")
 
         def _worker():
+            from .. import license as lic
+
+            lic.refresh_revocation_list(self.controller.storage)
             info = fetch_latest_release(__version__)
 
             def _apply():

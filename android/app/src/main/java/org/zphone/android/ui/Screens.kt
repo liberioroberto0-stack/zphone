@@ -1076,9 +1076,9 @@ fun SettingsScreen(mgr: SipCoreManager) {
     var activationFeedback by remember { mutableStateOf("") }
     val currentVersion = remember {
         try {
-            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.23"
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.24"
         } catch (_: Exception) {
-            "1.2.23"
+            "1.2.24"
         }
     }
 
@@ -1534,6 +1534,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                             updateDownloadUrl = ""
                             updateTag = ""
                             scope.launch {
+                                mgr.refreshRevocationListAsync()
                                 val res = withContext(Dispatchers.IO) {
                                     checkLatestGithubRelease(currentVersion)
                                 }

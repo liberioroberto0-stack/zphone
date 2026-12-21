@@ -272,6 +272,16 @@ class SipCoreManager(private val appContext: Context) {
 
     fun getDeviceIdFormatted(): String = LicenseManager.getFormattedDeviceId(appContext)
 
+    fun refreshRevocationListAsync() {
+        if (db.getSetting("update_check_enabled", "1") != "1") return
+        Thread {
+            if (LicenseManager.refreshRevocationList(appContext, db)) {
+                val unlocked = LicenseManager.isUnlocked(appContext, db)
+                _licenseUnlocked.value = unlocked
+            }
+        }.start()
+    }
+
     fun activateLicense(key: String): Boolean {
         val ok = LicenseManager.activate(appContext, db, key)
         _licenseUnlocked.value = LicenseManager.isUnlocked(appContext, db)
@@ -542,6 +552,7 @@ class SipCoreManager(private val appContext: Context) {
         refreshAllFlows()
         refreshLocalDirectUri()
         notifyServiceStatus()
+        refreshRevocationListAsync()
     }
 
     fun getLocalSipPort(): Int = db.getSetting("local_sip_port", "5060").toIntOrNull() ?: 5060
