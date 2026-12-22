@@ -1563,13 +1563,13 @@ fun SettingsScreen(mgr: SipCoreManager) {
                             }
                         }
                     ) {
-                        Text(if (checkingUpdates) "Проверка..." else "Проверить обновления")
+                        Text(I18n.tr(if (checkingUpdates) "Проверка..." else "Проверить обновления"))
                     }
                     if (updateDownloadUrl.isNotBlank()) {
                         Button(onClick = {
                             ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updateDownloadUrl)))
                         }) {
-                            Text(I18n.tr("Обновить${if (updateTag.isNotBlank()) ") до $updateTag" else ""}")
+                            Text(I18n.tr(if (updateTag.isNotBlank()) "Обновить до $updateTag" else "Обновить"))
                         }
                     }
                 }
