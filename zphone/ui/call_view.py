@@ -9,6 +9,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk
 
 from ..engine_bridge import PhoneController, VIDEO_PREVIEW, VIDEO_REMOTE
+from ..i18n import tr
 from ..models import ActiveCall, format_duration
 
 STATE_RU = {
@@ -374,16 +375,16 @@ class CallView(Gtk.Box):
         self.avatar.set_text(call.remote_name or "?")
         self.peer_name_label.set_label(call.remote_name or call.remote_uri)
         self.peer_uri_label.set_label(call.remote_uri)
-        st_ru = STATE_RU.get(call.state, call.state)
+        st_ru = tr(STATE_RU.get(call.state, call.state))
         if call.audio_codec:
-            st_ru += f"  •  {call.audio_codec}"
+            st_ru += f"  •  {tr(call.audio_codec)}"
         if call.is_recording:
-            st_ru += "  •  ● ЗАПИСЬ"
+            st_ru += tr("  •  ● ЗАПИСЬ")
         self.call_status_label.set_label(st_ru)
         rem = getattr(self.controller, "remaining_call_limit_sec", None)
         if rem is not None:
             self.limit_label.set_markup(
-                f'<span foreground="#FFD166"><b>Лимит Opus DRED: осталось {rem} сек</b></span>'
+                tr(f'<span foreground="#FFD166"><b>Лимит Opus DRED: осталось {rem} сек</b></span>')
             )
             self.limit_label.set_visible(True)
         else:
@@ -540,21 +541,21 @@ class CallView(Gtk.Box):
             import time as _t
             dur = max(c.duration_sec, int(_t.time()) - c.connected_at) if c.connected_at else c.duration_sec
             lines = [
-                f"Собеседник: {c.remote_name} ({c.remote_uri})",
-                f"Состояние: {STATE_RU.get(c.state, c.state)}",
-                f"Длительность: {format_duration(dur)}",
-                f"Аудиокодек: {c.audio_codec or '—'}",
+                tr(f"Собеседник: {c.remote_name} ({c.remote_uri})"),
+                tr(f"Состояние: {STATE_RU.get(c.state, c.state)}"),
+                tr(f"Длительность: {format_duration(dur)}"),
+                tr(f"Аудиокодек: {c.audio_codec or '—'}"),
             ]
             if c.audio_fmtp:
                 lines.append(f"FMTP: {c.audio_fmtp}")
             if c.video_codec:
-                lines.append(f"Видеокодек: {c.video_codec}")
+                lines.append(tr(f"Видеокодек: {c.video_codec}"))
             lines.extend([
-                f"RTT (задержка): {c.rtt_ms:.1f} мс",
-                f"Jitter: {c.jitter_ms:.1f} мс",
-                f"Потери пакетов: {c.loss_rate:.1f} %",
-                f"Битрейт: ↓ {c.down_kbps:.1f} / ↑ {c.up_kbps:.1f} кбит/с",
-                f"Шифрование: {c.encryption_mode}{' (SAS подтверждён)' if c.sas_verified else ''}",
+                tr(f"RTT (задержка): {c.rtt_ms:.1f} мс"),
+                tr(f"Jitter: {c.jitter_ms:.1f} мс"),
+                tr(f"Потери пакетов: {c.loss_rate:.1f} %"),
+                tr(f"Битрейт: ↓ {c.down_kbps:.1f} / ↑ {c.up_kbps:.1f} кбит/с"),
+                tr(f"Шифрование: {c.encryption_mode}{' (SAS подтверждён)' if c.sas_verified else ''}"),
             ])
             if c.cipher_algo or c.key_agreement:
                 lines.append(f"ZRTP: {c.cipher_algo} / {c.key_agreement}")

@@ -30,6 +30,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import org.zphone.android.ZPhoneApp
+import org.zphone.android.data.I18n
 import org.zphone.android.sip.SipCoreManager
 import org.zphone.android.sip.ZPhoneService
 
@@ -94,21 +96,25 @@ fun ZPhoneRoot(mgr: SipCoreManager) {
     val activeCall by mgr.activeCall.collectAsState()
     val incomingCall by mgr.incomingCall.collectAsState()
     val unread by mgr.unreadCount.collectAsState()
+    val appLang by I18n.lang.collectAsState()
 
     // Full-screen active call UI whenever a call is connected/outgoing
     if (activeCall != null && incomingCall == null) {
-        CallScreen(mgr = mgr, call = activeCall!!)
+        key(appLang) {
+            CallScreen(mgr = mgr, call = activeCall!!)
+        }
         return
     }
 
+    key(appLang) {
     Scaffold(
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.Dialpad, contentDescription = "Набор") },
-                    label = { Text("Набор", fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                    icon = { Icon(Icons.Default.Dialpad, contentDescription = I18n.tr("Набор")) },
+                    label = { Text(I18n.tr("Набор"), fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
@@ -117,28 +123,28 @@ fun ZPhoneRoot(mgr: SipCoreManager) {
                         BadgedBox(badge = {
                             if (unread > 0) Badge { Text(unread.toString()) }
                         }) {
-                            Icon(Icons.Default.Chat, contentDescription = "Чаты")
+                            Icon(Icons.Default.Chat, contentDescription = I18n.tr("Чаты"))
                         }
                     },
-                    label = { Text("Чаты", fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                    label = { Text(I18n.tr("Чаты"), fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.History, contentDescription = "История") },
-                    label = { Text("История", fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                    icon = { Icon(Icons.Default.History, contentDescription = I18n.tr("История")) },
+                    label = { Text(I18n.tr("История"), fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
-                    icon = { Icon(Icons.Default.Contacts, contentDescription = "Контакты") },
-                    label = { Text("Контакты", fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                    icon = { Icon(Icons.Default.Contacts, contentDescription = I18n.tr("Контакты")) },
+                    label = { Text(I18n.tr("Контакты"), fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 4,
                     onClick = { selectedTab = 4 },
-                    icon = { Icon(Icons.Default.Settings, contentDescription = "Настройки") },
-                    label = { Text("Настройки", fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                    icon = { Icon(Icons.Default.Settings, contentDescription = I18n.tr("Настройки")) },
+                    label = { Text(I18n.tr("Настройки"), fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 )
             }
         }
@@ -190,5 +196,6 @@ fun ZPhoneRoot(mgr: SipCoreManager) {
                 }
             }
         }
+    }
     }
 }

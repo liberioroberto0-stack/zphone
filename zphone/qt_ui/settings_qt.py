@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from .. import APP_AUTHOR, APP_NAME, APP_URL, BUILD_DATE, __version__
 from ..engine_bridge import PhoneController, VIDEO_PREVIEW
+from ..i18n import tr, translate_qt_tree
 from ..updater import (
     ReleaseInfo,
     apply_downloaded_update,
@@ -288,6 +289,7 @@ class SettingsDialogQt(QDialog):
         btn_row.addStretch()
         btn_row.addWidget(close_btn)
         layout.addLayout(btn_row)
+        translate_qt_tree(self)
 
     def closeEvent(self, event) -> None:
         self._stop_preview()
@@ -682,6 +684,14 @@ class SettingsDialogQt(QDialog):
         lay = QVBoxLayout(w)
         form = QFormLayout()
 
+        self.lang_cb = QComboBox()
+        self.lang_cb.addItem("Русский", "ru")
+        self.lang_cb.addItem("English", "en")
+        self.lang_cb.setCurrentIndex(1 if self.controller.get_language() == "en" else 0)
+        self.lang_note_lbl = QLabel("")
+        self.lang_note_lbl.setStyleSheet("color: #9aa4b2; font-size: 12px;")
+        self.lang_cb.currentIndexChanged.connect(self._on_lang_changed)
+
         self.def_enc = QComboBox()
         cur_enc = int(self.controller.storage.get_setting("default_encryption", str(ENC_ZRTP)))
         for i, (code, lbl) in enumerate(ENC_OPTIONS):
@@ -722,6 +732,8 @@ class SettingsDialogQt(QDialog):
             )
         )
 
+        form.addRow("Язык интерфейса:", self.lang_cb)
+        form.addRow("", self.lang_note_lbl)
         form.addRow("Шифрование по умолчанию:", self.def_enc)
         form.addRow("", self.mand_enc)
         form.addRow("Глобальный STUN:", self.stun_global)
@@ -843,6 +855,11 @@ class SettingsDialogQt(QDialog):
         else:
             self.lic_status_lbl.setText("Неверный ключ активации для этого устройства")
             self.lic_status_lbl.setStyleSheet("color: #e05252; font-weight: 600;")
+
+    def _on_lang_changed(self) -> None:
+        lang = str(self.lang_cb.currentData() or "ru")
+        self.controller.set_language(lang)
+        self.lang_note_lbl.setText(tr("Язык изменён — перезапустите ZPhone для полного применения"))
 
     def _on_upd_toggle(self, enabled: bool) -> None:
         self.controller.storage.set_setting("update_check_enabled", "1" if enabled else "0")

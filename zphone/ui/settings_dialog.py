@@ -10,6 +10,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk
 
 from .. import APP_AUTHOR, APP_NAME, APP_URL, BUILD_DATE, __version__
 from ..engine_bridge import PhoneController, VIDEO_PREVIEW
+from ..i18n import tr, translate_gtk_tree
 from ..updater import (
     ReleaseInfo,
     apply_downloaded_update,
@@ -112,6 +113,7 @@ class SettingsDialog(Adw.PreferencesWindow):
         if initial_page:
             self.set_visible_page_name(initial_page)
 
+        translate_gtk_tree(self)
         self.connect("close-request", self._on_close)
 
     def _on_close(self, _win) -> bool:
@@ -768,6 +770,17 @@ class SettingsDialog(Adw.PreferencesWindow):
 
         gen_grp = Adw.PreferencesGroup(title="Интерфейс, трей и записи")
 
+        lang_model = Gtk.StringList.new(["Русский", "English"])
+        self.lang_row = Adw.ComboRow(
+            title="Язык интерфейса",
+            subtitle="Выберите язык интерфейса (перезапустите ZPhone для полного применения)",
+            model=lang_model,
+        )
+        cur_lang = self.controller.get_language()
+        self.lang_row.set_selected(1 if cur_lang == "en" else 0)
+        self.lang_row.connect("notify::selected", self._on_lang_changed)
+        gen_grp.add(self.lang_row)
+
         self.tray_row = Adw.SwitchRow(
             title="Сворачивать в системный трей при закрытии окна",
             subtitle="Приложение продолжит принимать звонки и SIP MESSAGE в фоне",
@@ -939,6 +952,11 @@ class SettingsDialog(Adw.PreferencesWindow):
             self.lic_entry_row.set_visible(False)
         else:
             self.lic_status_row.set_subtitle("Неверный ключ активации для этого устройства")
+
+    def _on_lang_changed(self, row: Adw.ComboRow, _pspec) -> None:
+        lang = "en" if row.get_selected() == 1 else "ru"
+        self.controller.set_language(lang)
+        self.lang_row.set_subtitle(tr("Язык изменён — перезапустите ZPhone для полного применения"))
 
     def _on_upd_toggle(self, row: Adw.SwitchRow, _pspec) -> None:
         enabled = row.get_active()

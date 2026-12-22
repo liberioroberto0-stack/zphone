@@ -101,6 +101,7 @@ import org.zphone.android.BuildConfig
 import org.zphone.android.data.ActiveCallUi
 import org.zphone.android.data.CallStatsUi
 import org.zphone.android.data.Contact
+import org.zphone.android.data.I18n
 import org.zphone.android.data.SipAccount
 import org.zphone.android.data.formatDuration
 import org.zphone.android.data.normalizeSipUri
@@ -141,12 +142,12 @@ fun IncomingCallBanner(
                 Button(
                     onClick = onAcceptAudio,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF26A269))
-                ) { Text("Ответить") }
-                Button(onClick = onAcceptVideo) { Text("Видео") }
+                ) { Text(I18n.tr("Ответить")) }
+                Button(onClick = onAcceptVideo) { Text(I18n.tr("Видео")) }
                 Button(
                     onClick = onDecline,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE01B24))
-                ) { Text("Отклонить") }
+                ) { Text(I18n.tr("Отклонить")) }
             }
         }
     }
@@ -246,7 +247,7 @@ fun DialerScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
             onValueChange = { target = it },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            placeholder = { Text("Номер, sip:user@domain или IP", fontSize = 13.sp, maxLines = 1) },
+            placeholder = { Text(I18n.tr("Номер, sip:user@domain или IP"), fontSize = 13.sp, maxLines = 1) },
             trailingIcon = {
                 if (target.isNotEmpty()) {
                     IconButton(onClick = { target = target.dropLast(1) }) {
@@ -511,7 +512,7 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                                 maxLines = 1
                             )
                             TextButton(onClick = { dtmfBuffer = "" }) {
-                                Text("Очистить", fontSize = 11.sp, color = Color(0xFF9AA4B2))
+                                Text(I18n.tr("Очистить"), fontSize = 11.sp, color = Color(0xFF9AA4B2))
                             }
                         }
                     }
@@ -605,7 +606,7 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
             }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = { showTransfer = true }) { Text("Перевод") }
+                OutlinedButton(onClick = { showTransfer = true }) { Text(I18n.tr("Перевод")) }
                 FilledIconButton(
                     onClick = { mgr.hangupCurrent() },
                     modifier = Modifier.size(62.dp),
@@ -624,30 +625,30 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
         val s = stats ?: mgr.getCurrentCallStats()
         AlertDialog(
             onDismissRequest = { showStats = false },
-            title = { Text("Статистика звонка") },
+            title = { Text(I18n.tr("Статистика звонка")) },
             text = {
                 if (s == null) {
-                    Text("Нет данных статистики")
+                    Text(I18n.tr("Нет данных статистики"))
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Длительность: ${formatDuration(maxOf(elapsed, s.durationSec))}", fontSize = 13.sp)
-                        Text("Аудиокодек: ${s.audioCodec}", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(I18n.tr("Длительность: ${formatDuration(maxOf(elapsed, s.durationSec))}"), fontSize = 13.sp)
+                        Text(I18n.tr("Аудиокодек: ${s.audioCodec}"), fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         if (s.audioFmtp.isNotBlank()) {
                             Text("FMTP: ${s.audioFmtp}", fontSize = 11.sp, color = Color(0xFF9AA4B2))
                         }
                         if (call.hasVideo || call.remoteVideo) {
-                            Text("Видеокодек: ${s.videoCodec}", fontSize = 13.sp)
+                            Text(I18n.tr("Видеокодек: ${s.videoCodec}"), fontSize = 13.sp)
                         }
                         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                        Text("RTT (задержка): %.1f мс".format(s.rttMs), fontSize = 13.sp)
-                        Text("Jitter: %.1f мс (буфер %.0f мс)".format(s.jitterMs, s.jitterBufMs), fontSize = 13.sp)
-                        Text("Потери пакетов: ↓%.1f%% / ↑%.1f%%".format(s.rxLossPct, s.txLossPct), fontSize = 13.sp)
-                        Text("Аудио битрейт: ↓%.1f / ↑%.1f кбит/с".format(s.audioDownKbps, s.audioUpKbps), fontSize = 13.sp)
+                        Text(I18n.tr("RTT (задержка): %.1f мс").format(s.rttMs), fontSize = 13.sp)
+                        Text(I18n.tr("Jitter: %.1f мс (буфер %.0f мс)").format(s.jitterMs, s.jitterBufMs), fontSize = 13.sp)
+                        Text(I18n.tr("Потери пакетов: ↓%.1f%% / ↑%.1f%%").format(s.rxLossPct, s.txLossPct), fontSize = 13.sp)
+                        Text(I18n.tr("Аудио битрейт: ↓%.1f / ↑%.1f кбит/с").format(s.audioDownKbps, s.audioUpKbps), fontSize = 13.sp)
                         if (call.hasVideo || call.remoteVideo) {
-                            Text("Видео битрейт: ↓%.1f / ↑%.1f кбит/с".format(s.videoDownKbps, s.videoUpKbps), fontSize = 13.sp)
+                            Text(I18n.tr("Видео битрейт: ↓%.1f / ↑%.1f кбит/с").format(s.videoDownKbps, s.videoUpKbps), fontSize = 13.sp)
                         }
                         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                        Text("Шифрование: ${s.encryption}", fontSize = 13.sp)
+                        Text(I18n.tr("Шифрование: ${s.encryption}"), fontSize = 13.sp)
                         if (s.zrtpCipher.isNotBlank() || s.zrtpKeyAgreement.isNotBlank()) {
                             Text("ZRTP: ${s.zrtpCipher} / ${s.zrtpKeyAgreement}${if (s.zrtpPostQuantum) " (PQ)" else ""}", fontSize = 12.sp)
                         }
@@ -656,7 +657,7 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showStats = false }) { Text("Закрыть") }
+                TextButton(onClick = { showStats = false }) { Text(I18n.tr("Закрыть")) }
             }
         )
     }
@@ -665,12 +666,12 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
         var xferTarget by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showTransfer = false },
-            title = { Text("Перевод звонка") },
+            title = { Text(I18n.tr("Перевод звонка")) },
             text = {
                 OutlinedTextField(
                     value = xferTarget,
                     onValueChange = { xferTarget = it },
-                    placeholder = { Text("sip:user@domain или 102") },
+                    placeholder = { Text(I18n.tr("sip:user@domain или 102")) },
                     singleLine = true
                 )
             },
@@ -678,10 +679,10 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                 Button(onClick = {
                     if (xferTarget.isNotBlank()) mgr.blindTransfer(xferTarget.trim())
                     showTransfer = false
-                }) { Text("Перевести") }
+                }) { Text(I18n.tr("Перевести")) }
             },
             dismissButton = {
-                TextButton(onClick = { showTransfer = false }) { Text("Отмена") }
+                TextButton(onClick = { showTransfer = false }) { Text(I18n.tr("Отмена")) }
             }
         )
     }
@@ -718,7 +719,7 @@ fun ChatScreen(mgr: SipCoreManager, initialPeer: String?, onClearInitial: () -> 
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                TextButton(onClick = { activePeer = null }) { Text("← Назад") }
+                TextButton(onClick = { activePeer = null }) { Text(I18n.tr("← Назад")) }
                 Text(mgr.db.resolveName(peer), fontWeight = FontWeight.Bold)
                 IconButton(onClick = { mgr.makeCall(peer, false) }) {
                     Icon(Icons.Default.Call, contentDescription = "Позвонить")
@@ -781,11 +782,11 @@ fun ChatScreen(mgr: SipCoreManager, initialPeer: String?, onClearInitial: () -> 
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("SIP Сообщения", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(I18n.tr("SIP Сообщения"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Button(onClick = { showNewDialog = true }) {
                 Icon(Icons.Default.Add, contentDescription = null)
                 Spacer(Modifier.width(4.dp))
-                Text("Новый чат")
+                Text(I18n.tr("Новый чат"))
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -827,12 +828,12 @@ fun ChatScreen(mgr: SipCoreManager, initialPeer: String?, onClearInitial: () -> 
         var peerInput by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showNewDialog = false },
-            title = { Text("Новый SIP-чат") },
+            title = { Text(I18n.tr("Новый SIP-чат")) },
             text = {
                 OutlinedTextField(
                     value = peerInput,
                     onValueChange = { peerInput = it },
-                    placeholder = { Text("sip:alice@domain или 192.168.1.50:5060") },
+                    placeholder = { Text(I18n.tr("sip:alice@domain или 192.168.1.50:5060")) },
                     singleLine = true
                 )
             },
@@ -843,9 +844,9 @@ fun ChatScreen(mgr: SipCoreManager, initialPeer: String?, onClearInitial: () -> 
                         activePeer = normalizeSipUri(peerInput.trim(), defDom)
                     }
                     showNewDialog = false
-                }) { Text("Открыть") }
+                }) { Text(I18n.tr("Открыть")) }
             },
-            dismissButton = { TextButton(onClick = { showNewDialog = false }) { Text("Отмена") } }
+            dismissButton = { TextButton(onClick = { showNewDialog = false }) { Text(I18n.tr("Отмена")) } }
         )
     }
 }
@@ -866,8 +867,8 @@ fun HistoryScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("История звонков", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            TextButton(onClick = { mgr.clearHistory() }) { Text("Очистить") }
+            Text(I18n.tr("История звонков"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            TextButton(onClick = { mgr.clearHistory() }) { Text(I18n.tr("Очистить")) }
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(history) { r ->
@@ -912,11 +913,11 @@ fun HistoryScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
         var uri by remember(prefillName, prefillUri) { mutableStateOf(prefillUri) }
         AlertDialog(
             onDismissRequest = { saveContactPrefill = null },
-            title = { Text("Сохранить в контакты") },
+            title = { Text(I18n.tr("Сохранить в контакты")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Имя") }, singleLine = true)
-                    OutlinedTextField(value = uri, onValueChange = { uri = it }, label = { Text("SIP URI или IP:порт") }, singleLine = true)
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(I18n.tr("Имя")) }, singleLine = true)
+                    OutlinedTextField(value = uri, onValueChange = { uri = it }, label = { Text(I18n.tr("SIP URI или IP:порт")) }, singleLine = true)
                 }
             },
             confirmButton = {
@@ -926,9 +927,9 @@ fun HistoryScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
                         Toast.makeText(ctx, "Контакт сохранён", Toast.LENGTH_SHORT).show()
                         saveContactPrefill = null
                     }
-                }) { Text("Сохранить") }
+                }) { Text(I18n.tr("Сохранить")) }
             },
-            dismissButton = { TextButton(onClick = { saveContactPrefill = null }) { Text("Отмена") } }
+            dismissButton = { TextButton(onClick = { saveContactPrefill = null }) { Text(I18n.tr("Отмена")) } }
         )
     }
 }
@@ -947,11 +948,11 @@ fun ContactsScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Контакты", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(I18n.tr("Контакты"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Button(onClick = { showAdd = true }) {
                 Icon(Icons.Default.Add, contentDescription = null)
                 Spacer(Modifier.width(4.dp))
-                Text("Добавить")
+                Text(I18n.tr("Добавить"))
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -986,14 +987,14 @@ fun ContactsScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
         var uri by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showAdd = false },
-            title = { Text("Новый контакт") },
+            title = { Text(I18n.tr("Новый контакт")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Имя") }, singleLine = true)
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(I18n.tr("Имя")) }, singleLine = true)
                     OutlinedTextField(
                         value = uri,
                         onValueChange = { uri = it },
-                        label = { Text("SIP URI или IP:порт") },
+                        label = { Text(I18n.tr("SIP URI или IP:порт")) },
                         singleLine = true
                     )
                 }
@@ -1004,9 +1005,9 @@ fun ContactsScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
                         mgr.saveContact(Contact(name = name, sipUri = uri))
                         showAdd = false
                     }
-                }) { Text("Сохранить") }
+                }) { Text(I18n.tr("Сохранить")) }
             },
-            dismissButton = { TextButton(onClick = { showAdd = false }) { Text("Отмена") } }
+            dismissButton = { TextButton(onClick = { showAdd = false }) { Text(I18n.tr("Отмена")) } }
         )
     }
 }
@@ -1076,9 +1077,9 @@ fun SettingsScreen(mgr: SipCoreManager) {
     var activationFeedback by remember { mutableStateOf("") }
     val currentVersion = remember {
         try {
-            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.25"
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.26"
         } catch (_: Exception) {
-            "1.2.25"
+            "1.2.26"
         }
     }
 
@@ -1089,24 +1090,41 @@ fun SettingsScreen(mgr: SipCoreManager) {
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Настройки ZPhone", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text(I18n.tr("Настройки ZPhone"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+
+        // Language switcher section
+        val curAppLang by I18n.lang.collectAsState()
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(I18n.tr("Язык интерфейса"), fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (curAppLang == "ru") {
+                        Button(onClick = { I18n.setLanguage(mgr.db, "ru") }) { Text("Русский") }
+                        OutlinedButton(onClick = { I18n.setLanguage(mgr.db, "en") }) { Text("English") }
+                    } else {
+                        OutlinedButton(onClick = { I18n.setLanguage(mgr.db, "ru") }) { Text("Русский") }
+                        Button(onClick = { I18n.setLanguage(mgr.db, "en") }) { Text("English") }
+                    }
+                }
+            }
+        }
 
         // Direct IP section
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Прямые звонки по IP (P2P)", fontWeight = FontWeight.Bold)
-                Text("Ваш адрес для входящих: $localDirect", fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+                Text(I18n.tr("Прямые звонки по IP (P2P)"), fontWeight = FontWeight.Bold)
+                Text(I18n.tr("Ваш адрес для входящих: $localDirect"), fontSize = 13.sp, fontFamily = FontFamily.Monospace)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = localPortText,
                         onValueChange = { localPortText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Локальный SIP-порт (0 = авто)") },
+                        label = { Text(I18n.tr("Локальный SIP-порт (0 = авто)")) },
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
                     Button(onClick = {
                         mgr.setLocalSipPort(localPortText.toIntOrNull() ?: 5060)
-                    }) { Text("Применить") }
+                    }) { Text(I18n.tr("Применить")) }
                 }
             }
         }
@@ -1119,14 +1137,14 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("SIP-аккаунты", fontWeight = FontWeight.Bold)
+                    Text(I18n.tr("SIP-аккаунты"), fontWeight = FontWeight.Bold)
                     Button(onClick = {
                         editingAccount = null
                         showAccountDialog = true
-                    }) { Text("+ Аккаунт") }
+                    }) { Text(I18n.tr("+ Аккаунт")) }
                 }
                 if (accounts.isEmpty()) {
-                    Text("Аккаунты не добавлены (работают прямые звонки по IP).", fontSize = 13.sp, color = Color(0xFF9AA4B2))
+                    Text(I18n.tr("Аккаунты не добавлены (работают прямые звонки по IP)."), fontSize = 13.sp, color = Color(0xFF9AA4B2))
                 } else {
                     accounts.forEach { acc ->
                         val encLbl = when (acc.encryption) {
@@ -1180,8 +1198,8 @@ fun SettingsScreen(mgr: SipCoreManager) {
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Обязательное ZRTP-шифрование", fontWeight = FontWeight.Bold)
-                    Text("Отклонять незашифрованные звонки", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                    Text(I18n.tr("Обязательное ZRTP-шифрование"), fontWeight = FontWeight.Bold)
+                    Text(I18n.tr("Отклонять незашифрованные звонки"), fontSize = 12.sp, color = Color(0xFF9AA4B2))
                 }
                 Switch(
                     checked = mandatoryEnc,
@@ -1196,8 +1214,8 @@ fun SettingsScreen(mgr: SipCoreManager) {
         // Codecs + arbitrary ptime input
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Пакетизация аудио (ptime, мс)", fontWeight = FontWeight.Bold)
-                Text("Введите произвольное значение в мс или 0 = авто", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                Text(I18n.tr("Пакетизация аудио (ptime, мс)"), fontWeight = FontWeight.Bold)
+                Text(I18n.tr("Введите произвольное значение в мс или 0 = авто"), fontSize = 12.sp, color = Color(0xFF9AA4B2))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1206,14 +1224,14 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     OutlinedTextField(
                         value = uploadPtimeText,
                         onValueChange = { uploadPtimeText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Upload (0=авто)", fontSize = 12.sp) },
+                        label = { Text(I18n.tr("Upload (0=авто)"), fontSize = 12.sp) },
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
                     OutlinedTextField(
                         value = downloadPtimeText,
                         onValueChange = { downloadPtimeText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Download (0=авто)", fontSize = 12.sp) },
+                        label = { Text(I18n.tr("Download (0=авто)"), fontSize = 12.sp) },
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
@@ -1225,11 +1243,11 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     downloadPtimeText = down.toString()
                     mgr.setAudioPtime(up, down)
                     Toast.makeText(ctx, "ptime сохранён: $up / $down мс", Toast.LENGTH_SHORT).show()
-                }) { Text("Применить ptime") }
+                }) { Text(I18n.tr("Применить ptime")) }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                Text("Настройки Opus", fontWeight = FontWeight.Bold)
-                Text("Полоса пропускания:", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                Text(I18n.tr("Настройки Opus"), fontWeight = FontWeight.Bold)
+                Text(I18n.tr("Полоса пропускания:"), fontSize = 12.sp, color = Color(0xFF9AA4B2))
                 val opusModes = listOf(
                     0 to "Авто",
                     8000 to "NB (8к)",
@@ -1255,7 +1273,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         }
                     }
                 }
-                Text("Битрейт (6–510 кбит/с, 0=авто) и режим VBR/CBR:", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                Text(I18n.tr("Битрейт (6–510 кбит/с, 0=авто) и режим VBR/CBR:"), fontSize = 12.sp, color = Color(0xFF9AA4B2))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1264,7 +1282,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     OutlinedTextField(
                         value = opusBitrateText,
                         onValueChange = { opusBitrateText = it.filter { ch -> ch.isDigit() }.take(3) },
-                        label = { Text("кбит/с (6–510, 0=авто)", fontSize = 11.sp) },
+                        label = { Text(I18n.tr("кбит/с (6–510, 0=авто)"), fontSize = 11.sp) },
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
@@ -1276,14 +1294,14 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         Button(onClick = { opusCbr = true; applyOpusSettings() }) { Text("CBR", fontSize = 11.sp) }
                     }
                 }
-                Text("Каналы (Моно экономит трафик):", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                Text(I18n.tr("Каналы (Моно экономит трафик):"), fontSize = 12.sp, color = Color(0xFF9AA4B2))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (!opusStereo) {
-                        Button(onClick = { opusStereo = false; applyOpusSettings() }) { Text("Моно", fontSize = 12.sp) }
-                        OutlinedButton(onClick = { opusStereo = true; applyOpusSettings() }) { Text("Стерео", fontSize = 12.sp) }
+                        Button(onClick = { opusStereo = false; applyOpusSettings() }) { Text(I18n.tr("Моно"), fontSize = 12.sp) }
+                        OutlinedButton(onClick = { opusStereo = true; applyOpusSettings() }) { Text(I18n.tr("Стерео"), fontSize = 12.sp) }
                     } else {
-                        OutlinedButton(onClick = { opusStereo = false; applyOpusSettings() }) { Text("Моно", fontSize = 12.sp) }
-                        Button(onClick = { opusStereo = true; applyOpusSettings() }) { Text("Стерео", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { opusStereo = false; applyOpusSettings() }) { Text(I18n.tr("Моно"), fontSize = 12.sp) }
+                        Button(onClick = { opusStereo = true; applyOpusSettings() }) { Text(I18n.tr("Стерео"), fontSize = 12.sp) }
                     }
                 }
                 Row(
@@ -1292,8 +1310,8 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Режим VoIP / SILK (OPUS_APPLICATION_VOIP)", fontSize = 13.sp)
-                        Text("Приоритет голоса (SILK), подавление лишних частот", fontSize = 11.sp, color = Color(0xFF9AA4B2))
+                        Text(I18n.tr("Режим VoIP / SILK (OPUS_APPLICATION_VOIP)"), fontSize = 13.sp)
+                        Text(I18n.tr("Приоритет голоса (SILK), подавление лишних частот"), fontSize = 11.sp, color = Color(0xFF9AA4B2))
                     }
                     Switch(
                         checked = opusVoipMode,
@@ -1303,7 +1321,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         }
                     )
                 }
-                Text("Ожидаемые потери (0–100%) и сложность (1–10, 0=авто):", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                Text(I18n.tr("Ожидаемые потери (0–100%) и сложность (1–10, 0=авто):"), fontSize = 12.sp, color = Color(0xFF9AA4B2))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1311,14 +1329,14 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     OutlinedTextField(
                         value = opusPacketLossText,
                         onValueChange = { opusPacketLossText = it.filter { ch -> ch.isDigit() }.take(3) },
-                        label = { Text("Потери % (0–100)", fontSize = 11.sp) },
+                        label = { Text(I18n.tr("Потери % (0–100)"), fontSize = 11.sp) },
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
                     OutlinedTextField(
                         value = opusComplexityText,
                         onValueChange = { opusComplexityText = it.filter { ch -> ch.isDigit() }.take(2) },
-                        label = { Text("Сложность (1–10)", fontSize = 11.sp) },
+                        label = { Text(I18n.tr("Сложность (1–10)"), fontSize = 11.sp) },
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
@@ -1329,8 +1347,8 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Автоподстройка потерь по RTCP", fontSize = 13.sp)
-                        Text("Меняет OPUS_SET_PACKET_LOSS_PERC на лету по RTCP RR/XR", fontSize = 11.sp, color = Color(0xFF9AA4B2))
+                        Text(I18n.tr("Автоподстройка потерь по RTCP"), fontSize = 13.sp)
+                        Text(I18n.tr("Меняет OPUS_SET_PACKET_LOSS_PERC на лету по RTCP RR/XR"), fontSize = 11.sp, color = Color(0xFF9AA4B2))
                     }
                     Switch(
                         checked = opusAutoLoss,
@@ -1344,7 +1362,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     OutlinedTextField(
                         value = opusDredDurationText,
                         onValueChange = { opusDredDurationText = it.filter { ch -> ch.isDigit() }.take(4) },
-                        label = { Text("Глубина DRED, мс (10–1040)", fontSize = 11.sp) },
+                        label = { Text(I18n.tr("Глубина DRED, мс (10–1040)"), fontSize = 11.sp) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
@@ -1354,8 +1372,8 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Динамический DRED по RTCP", fontSize = 13.sp)
-                            Text("Меняет OPUS_SET_DRED_DURATION на лету по RTCP RR/XR", fontSize = 11.sp, color = Color(0xFF9AA4B2))
+                            Text(I18n.tr("Динамический DRED по RTCP"), fontSize = 13.sp)
+                            Text(I18n.tr("Меняет OPUS_SET_DRED_DURATION на лету по RTCP RR/XR"), fontSize = 11.sp, color = Color(0xFF9AA4B2))
                         }
                         Switch(
                             checked = opusDynamicDred,
@@ -1392,7 +1410,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         Toast.LENGTH_SHORT
                     ).show()
                 }) {
-                    Text("Применить параметры Opus")
+                    Text(I18n.tr("Применить параметры Opus"))
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1401,7 +1419,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("FEC (useinbandfec=1)", fontSize = 13.sp)
-                        Text("Коррекция потерь пакетов", fontSize = 11.sp, color = Color(0xFF9AA4B2))
+                        Text(I18n.tr("Коррекция потерь пакетов"), fontSize = 11.sp, color = Color(0xFF9AA4B2))
                     }
                     Switch(
                         checked = opusFec,
@@ -1418,7 +1436,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("DTX (usedtx=1)", fontSize = 13.sp)
-                        Text("Экономия трафика в паузах речи", fontSize = 11.sp, color = Color(0xFF9AA4B2))
+                        Text(I18n.tr("Экономия трафика в паузах речи"), fontSize = 11.sp, color = Color(0xFF9AA4B2))
                     }
                     Switch(
                         checked = opusDtx,
@@ -1434,7 +1452,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("DRED (usedred=1) • Премиум", fontSize = 13.sp)
+                        Text(I18n.tr("DRED (usedred=1) • Премиум"), fontSize = 13.sp)
                         Text(
                             when {
                                 !BuildConfig.OPUS_DRED_SUPPORTED ->
@@ -1462,7 +1480,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                Text("Аудиокодеки", fontWeight = FontWeight.Bold)
+                Text(I18n.tr("Аудиокодеки"), fontWeight = FontWeight.Bold)
                 audioCodecs.forEach { c ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1475,11 +1493,11 @@ fun SettingsScreen(mgr: SipCoreManager) {
                                 audioCodecs = mgr.getCodecs(false)
                             }
                         )
-                        Text("${c.mime.uppercase()} • ${c.clockRate} Гц • ${c.channels} кан.")
+                        Text(I18n.tr("${c.mime.uppercase()} • ${c.clockRate} Гц • ${c.channels} кан."))
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Text("Видеокодеки", fontWeight = FontWeight.Bold)
+                Text(I18n.tr("Видеокодеки"), fontWeight = FontWeight.Bold)
                 videoCodecs.forEach { c ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1492,7 +1510,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                                 videoCodecs = mgr.getCodecs(true)
                             }
                         )
-                        Text("${c.mime.uppercase()} • ${c.clockRate} Гц")
+                        Text(I18n.tr("${c.mime.uppercase()} • ${c.clockRate} Гц"))
                     }
                 }
             }
@@ -1501,16 +1519,16 @@ fun SettingsScreen(mgr: SipCoreManager) {
         // Updates & Version Check
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Обновления программы", fontWeight = FontWeight.Bold)
-                Text("Текущая версия: v$currentVersion", fontSize = 13.sp, color = Color(0xFF9AA4B2))
+                Text(I18n.tr("Обновления программы"), fontWeight = FontWeight.Bold)
+                Text(I18n.tr("Текущая версия: v$currentVersion"), fontSize = 13.sp, color = Color(0xFF9AA4B2))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Разрешить проверку обновлений", fontSize = 14.sp)
-                        Text("Запрос последней версии с GitHub", fontSize = 11.sp, color = Color(0xFF9AA4B2))
+                        Text(I18n.tr("Разрешить проверку обновлений"), fontSize = 14.sp)
+                        Text(I18n.tr("Запрос последней версии с GitHub"), fontSize = 11.sp, color = Color(0xFF9AA4B2))
                     }
                     Switch(
                         checked = updateCheckEnabled,
@@ -1551,7 +1569,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         Button(onClick = {
                             ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updateDownloadUrl)))
                         }) {
-                            Text("Обновить${if (updateTag.isNotBlank()) " до $updateTag" else ""}")
+                            Text(I18n.tr("Обновить${if (updateTag.isNotBlank()) ") до $updateTag" else ""}")
                         }
                     }
                 }
@@ -1567,7 +1585,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Default.Lock, contentDescription = null, tint = if (licenseUnlocked) Color(0xFF33D17A) else Color(0xFFFFD166))
-                        Text("Активация ZPhone", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text(I18n.tr("Активация ZPhone"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     }
                     Text(
                         if (licenseUnlocked)
@@ -1584,7 +1602,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("ID устройства:", fontSize = 11.sp, color = Color(0xFF9AA4B2))
+                            Text(I18n.tr("ID устройства:"), fontSize = 11.sp, color = Color(0xFF9AA4B2))
                             Text(deviceIdFormatted, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
                         }
                         IconButton(onClick = {
@@ -1599,7 +1617,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         OutlinedTextField(
                             value = activationKeyInput,
                             onValueChange = { activationKeyInput = it },
-                            label = { Text("Ключ активации (ZPH1-...)") },
+                            label = { Text(I18n.tr("Ключ активации (ZPH1-...)")) },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
                         )
@@ -1613,7 +1631,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                                 activationFeedback = "Неверный ключ активации для этого устройства."
                             }
                         }) {
-                            Text("Активировать")
+                            Text(I18n.tr("Активировать"))
                         }
                         if (activationFeedback.isNotBlank()) {
                             Text(
@@ -1632,20 +1650,20 @@ fun SettingsScreen(mgr: SipCoreManager) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Default.Info, contentDescription = null, tint = Color(0xFF4C8BF5))
-                    Text("О программе", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text(I18n.tr("О программе"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 }
-                Text("ZPhone — SIP/ZRTP софтфон", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                Text("Версия: v$currentVersion", fontSize = 13.sp, color = Color(0xFFD0D7E2))
-                Text("Дата сборки: ${BuildConfig.BUILD_DATE}", fontSize = 13.sp, color = Color(0xFFD0D7E2))
-                Text("Создатель: ${BuildConfig.APP_AUTHOR}", fontSize = 13.sp, color = Color(0xFFD0D7E2))
-                Text("Кодек Opus: ${BuildConfig.OPUS_BUILD_INFO}", fontSize = 13.sp, color = Color(0xFFD0D7E2))
+                Text(I18n.tr("ZPhone — SIP/ZRTP софтфон"), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Text(I18n.tr("Версия: v$currentVersion"), fontSize = 13.sp, color = Color(0xFFD0D7E2))
+                Text(I18n.tr("Дата сборки: ${BuildConfig.BUILD_DATE}"), fontSize = 13.sp, color = Color(0xFFD0D7E2))
+                Text(I18n.tr("Создатель: ${BuildConfig.APP_AUTHOR}"), fontSize = 13.sp, color = Color(0xFFD0D7E2))
+                Text(I18n.tr("Кодек Opus: ${BuildConfig.OPUS_BUILD_INFO}"), fontSize = 13.sp, color = Color(0xFFD0D7E2))
                 Spacer(Modifier.height(2.dp))
                 OutlinedButton(onClick = {
                     ctx.startActivity(
                         Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/liberioroberto0-stack/zphone"))
                     )
                 }) {
-                    Text("Открыть GitHub")
+                    Text(I18n.tr("Открыть GitHub"))
                 }
             }
         }
@@ -1654,7 +1672,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
     if (showDredPremiumDialog) {
         AlertDialog(
             onDismissRequest = { showDredPremiumDialog = false },
-            title = { Text("Премиум-функция Opus DRED") },
+            title = { Text(I18n.tr("Премиум-функция Opus DRED")) },
             text = {
                 Text(
                     "DRED (libopus 1.6.1) — премиум-функция.\n\n" +
@@ -1664,7 +1682,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
             },
             confirmButton = {
                 Button(onClick = { showDredPremiumDialog = false }) {
-                    Text("Понятно")
+                    Text(I18n.tr("Понятно"))
                 }
             }
         )
@@ -1693,18 +1711,18 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(value = disp, onValueChange = { disp = it }, label = { Text("Имя") }, singleLine = true)
-                    OutlinedTextField(value = user, onValueChange = { user = it }, label = { Text("SIP пользователь") }, singleLine = true)
-                    OutlinedTextField(value = authUser, onValueChange = { authUser = it }, label = { Text("Auth ID (опц.)") }, singleLine = true)
-                    OutlinedTextField(value = pass, onValueChange = { pass = it }, label = { Text("Пароль") }, singleLine = true)
-                    OutlinedTextField(value = domain, onValueChange = { domain = it }, label = { Text("SIP-домен / сервер") }, singleLine = true)
+                    OutlinedTextField(value = disp, onValueChange = { disp = it }, label = { Text(I18n.tr("Имя")) }, singleLine = true)
+                    OutlinedTextField(value = user, onValueChange = { user = it }, label = { Text(I18n.tr("SIP пользователь")) }, singleLine = true)
+                    OutlinedTextField(value = authUser, onValueChange = { authUser = it }, label = { Text(I18n.tr("Auth ID (опц.)")) }, singleLine = true)
+                    OutlinedTextField(value = pass, onValueChange = { pass = it }, label = { Text(I18n.tr("Пароль")) }, singleLine = true)
+                    OutlinedTextField(value = domain, onValueChange = { domain = it }, label = { Text(I18n.tr("SIP-домен / сервер")) }, singleLine = true)
                     OutlinedTextField(
                         value = port,
                         onValueChange = { port = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Порт (0 = DNS SRV)") },
+                        label = { Text(I18n.tr("Порт (0 = DNS SRV)")) },
                         singleLine = true
                     )
-                    Text("Транспорт:", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                    Text(I18n.tr("Транспорт:"), fontSize = 12.sp, color = Color(0xFF9AA4B2))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(2 to "TLS", 1 to "TCP", 0 to "UDP").forEach { (code, label) ->
                             if (transport == code) {
@@ -1714,7 +1732,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                             }
                         }
                     }
-                    Text("Шифрование медиа:", fontSize = 12.sp, color = Color(0xFF9AA4B2))
+                    Text(I18n.tr("Шифрование медиа:"), fontSize = 12.sp, color = Color(0xFF9AA4B2))
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1727,15 +1745,15 @@ fun SettingsScreen(mgr: SipCoreManager) {
                             }
                         }
                     }
-                    OutlinedTextField(value = proxy, onValueChange = { proxy = it }, label = { Text("Outbound Proxy (опц.)") }, singleLine = true)
-                    OutlinedTextField(value = stun, onValueChange = { stun = it }, label = { Text("STUN-сервер (опц.)") }, singleLine = true)
+                    OutlinedTextField(value = proxy, onValueChange = { proxy = it }, label = { Text(I18n.tr("Outbound Proxy (опц.)")) }, singleLine = true)
+                    OutlinedTextField(value = stun, onValueChange = { stun = it }, label = { Text(I18n.tr("STUN-сервер (опц.)")) }, singleLine = true)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = ice, onCheckedChange = { ice = it })
-                        Text("ICE (обход NAT)")
+                        Text(I18n.tr("ICE (обход NAT)"))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = enabled, onCheckedChange = { enabled = it })
-                        Text("Аккаунт включён")
+                        Text(I18n.tr("Аккаунт включён"))
                     }
                 }
             },
@@ -1762,9 +1780,9 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         )
                         showAccountDialog = false
                     }
-                }) { Text("Сохранить") }
+                }) { Text(I18n.tr("Сохранить")) }
             },
-            dismissButton = { TextButton(onClick = { showAccountDialog = false }) { Text("Отмена") } }
+            dismissButton = { TextButton(onClick = { showAccountDialog = false }) { Text(I18n.tr("Отмена")) } }
         )
     }
 }

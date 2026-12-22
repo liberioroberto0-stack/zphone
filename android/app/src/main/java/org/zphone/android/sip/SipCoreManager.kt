@@ -34,6 +34,7 @@ import org.zphone.android.data.ChatMsg
 import org.zphone.android.data.CodecItem
 import org.zphone.android.data.Contact
 import org.zphone.android.data.ConversationItem
+import org.zphone.android.data.I18n
 import org.zphone.android.data.LicenseManager
 import org.zphone.android.data.SipAccount
 import org.zphone.android.data.ZPhoneDb
@@ -46,6 +47,9 @@ import java.net.NetworkInterface
 class SipCoreManager(private val appContext: Context) {
 
     val db = ZPhoneDb(appContext)
+    init {
+        I18n.load(db)
+    }
     private var core: Core? = null
     private val accountMap = mutableMapOf<Long, Account>()
     private val regStatusMap = mutableMapOf<Long, Pair<String, String>>()

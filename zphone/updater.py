@@ -12,6 +12,8 @@ import zipfile
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Tuple
 
+from .i18n import tr
+
 RELEASES_API = "https://api.github.com/repos/liberioroberto0-stack/zphone/releases/latest"
 RELEASES_PAGE = "https://github.com/liberioroberto0-stack/zphone/releases"
 
@@ -83,13 +85,13 @@ def fetch_latest_release(current_version: str) -> ReleaseInfo:
         tag = (data.get("tag_name") or "").strip()
         html_url = data.get("html_url") or RELEASES_PAGE
         if not tag:
-            return ReleaseInfo(False, "", "Релизы не найдены", html_url)
+            return ReleaseInfo(False, "", tr("Релизы не найдены"), html_url)
         if _parse_ver(tag) > _parse_ver(current_version):
             asset_url, asset_name, asset_size = _select_platform_asset(data.get("assets") or [])
             return ReleaseInfo(
                 is_newer=True,
                 tag=tag,
-                message=f"Доступна новая версия: {tag} (у вас v{current_version})",
+                message=tr(f"Доступна новая версия: {tag} (у вас v{current_version})"),
                 html_url=html_url,
                 asset_url=asset_url,
                 asset_name=asset_name,
@@ -98,11 +100,11 @@ def fetch_latest_release(current_version: str) -> ReleaseInfo:
         return ReleaseInfo(
             is_newer=False,
             tag=tag,
-            message=f"Установлена актуальная версия (v{current_version})",
+            message=tr(f"Установлена актуальная версия (v{current_version})"),
             html_url="",
         )
     except Exception as exc:
-        return ReleaseInfo(False, "", f"Ошибка проверки обновлений: {exc}")
+        return ReleaseInfo(False, "", tr(f"Ошибка проверки обновлений: {exc}"))
 
 
 def check_latest_release(current_version: str) -> Tuple[str, str]:

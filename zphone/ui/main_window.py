@@ -9,6 +9,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GObject, Gtk
 
 from ..engine_bridge import DemoEngine, PhoneController
+from ..i18n import tr, translate_gtk_tree
 from ..models import ActiveCall, SipAccount
 from .call_view import CallView
 from .chat_view import ChatView
@@ -209,9 +210,10 @@ class MainWindow(Adw.ApplicationWindow):
 
         self.refresh_account_header()
         self.update_badges()
+        translate_gtk_tree(self)
 
     def show_toast(self, message: str) -> None:
-        self.toast_overlay.add_toast(Adw.Toast.new(message))
+        self.toast_overlay.add_toast(Adw.Toast.new(tr(message)))
 
     def start_call(self, target_uri: str, with_video: bool) -> None:
         cid = self.controller.make_call(target_uri, with_video=with_video)

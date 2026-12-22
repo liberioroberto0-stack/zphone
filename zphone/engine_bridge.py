@@ -1112,6 +1112,8 @@ class PhoneController:
 
     def __init__(self, storage: Storage, force_demo: bool = False) -> None:
         self.storage = storage
+        from . import i18n
+        i18n.set_language(self.storage.get_setting("app_language", "ru"))
         self.remaining_call_limit_sec: Optional[int] = None
         self._limited_call_id: Optional[int] = None
         self._limit_timer_id: Optional[int] = None
@@ -1147,6 +1149,15 @@ class PhoneController:
     @property
     def is_demo(self) -> bool:
         return bool(getattr(self.engine, "is_demo", False))
+
+    def get_language(self) -> str:
+        return self.storage.get_setting("app_language", "ru")
+
+    def set_language(self, lang: str) -> None:
+        from . import i18n
+        norm = "en" if (lang or "").lower().startswith("en") else "ru"
+        self.storage.set_setting("app_language", norm)
+        i18n.set_language(norm)
 
     # Event pub/sub
     def subscribe(self, event: str, callback: Callable) -> None:

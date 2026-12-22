@@ -40,6 +40,7 @@ from ..engine_bridge import (
     VIDEO_REMOTE,
     set_timer_backend,
 )
+from ..i18n import tr, translate_qt_tree
 from ..models import ActiveCall, ChatMessage, Contact, SipAccount, format_duration, normalize_sip_uri
 from ..storage import Storage
 from .settings_qt import ContactEditorDialog, SettingsDialogQt
@@ -297,6 +298,7 @@ class ZPhoneQtWindow(QMainWindow):
         self._refresh_calls()
         self._refresh_conversations()
         self._refresh_history()
+        translate_qt_tree(self)
         self._refresh_contacts()
 
     # =========================================================================
@@ -704,25 +706,25 @@ class ZPhoneQtWindow(QMainWindow):
             return
         dur = max(call.duration_sec, int(time.time()) - call.connected_at) if call.connected_at else call.duration_sec
         lines = [
-            f"Собеседник: {call.remote_name} ({call.remote_uri})",
-            f"Состояние: {STATE_RU.get(call.state, call.state)}",
-            f"Длительность: {format_duration(dur)}",
-            f"Аудиокодек: {call.audio_codec or '—'}",
+            tr(f"Собеседник: {call.remote_name} ({call.remote_uri})"),
+            tr(f"Состояние: {STATE_RU.get(call.state, call.state)}"),
+            tr(f"Длительность: {format_duration(dur)}"),
+            tr(f"Аудиокодек: {call.audio_codec or '—'}"),
         ]
         if call.audio_fmtp:
             lines.append(f"FMTP: {call.audio_fmtp}")
         if call.video_codec:
-            lines.append(f"Видеокодек: {call.video_codec}")
+            lines.append(tr(f"Видеокодек: {call.video_codec}"))
         lines.extend([
-            f"RTT: {call.rtt_ms:.1f} мс",
-            f"Jitter: {call.jitter_ms:.1f} мс",
-            f"Потери пакетов: {call.loss_rate:.1f}%",
-            f"Битрейт: ↓{call.down_kbps:.1f} / ↑{call.up_kbps:.1f} кбит/с",
-            f"Шифрование: {call.encryption_mode}{' (SAS ✓)' if call.sas_verified else ''}",
+            tr(f"RTT: {call.rtt_ms:.1f} мс"),
+            tr(f"Jitter: {call.jitter_ms:.1f} мс"),
+            tr(f"Потери пакетов: {call.loss_rate:.1f}%"),
+            tr(f"Битрейт: ↓{call.down_kbps:.1f} / ↑{call.up_kbps:.1f} кбит/с"),
+            tr(f"Шифрование: {call.encryption_mode}{' (SAS ✓)' if call.sas_verified else ''}"),
         ])
         if call.cipher_algo or call.key_agreement:
             lines.append(f"ZRTP: {call.cipher_algo} / {call.key_agreement}")
-        QMessageBox.information(self, "Статистика звонка", "\n".join(lines))
+        QMessageBox.information(self, tr("Статистика звонка"), "\n".join(lines))
 
     # =========================================================================
     # Tab 3: SIP MESSAGE Chats
