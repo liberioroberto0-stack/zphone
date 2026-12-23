@@ -1,0 +1,5 @@
+• Major stability and bugfix release across Linux, Windows, and Android
+• Android 14/15: fixed background microphone loss on screen lock, notification answer action, and Bluetooth/headset audio routing
+• Android: added call wake/proximity locks, Wi-Fi/LTE network change handling, and preserved numeric settings inputs
+• Opus 1.6.1 DRED: fixed CBR > 200 kbps silence, thread-safe live RTCP adaptation, larger lookahead buffer, and LBRR FEC priority
+• Complete English UI localization and ZPH2 license expiration date display
