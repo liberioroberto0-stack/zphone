@@ -1,0 +1,4 @@
+• Migrated Android release signing to a dedicated private release keystore
+• Cleaned up unused foreground service permissions and simplified update check to open GitHub Releases in browser
+• Added Russian and English interface language switcher
+• Added time-limited (ZPH2) and perpetual (ZPH1) offline activation keys for Opus DRED

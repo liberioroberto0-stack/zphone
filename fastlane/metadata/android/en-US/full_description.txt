@@ -1,0 +1,12 @@
+ZPhone is a modern open-source SIP/ZRTP audio and video softphone (GNU AGPL-3.0) built on Linphone SDK and custom libopus 1.6.1.
+
+Key features:
+• SIP audio and video calling over UDP, TCP, and TLS with ICE and STUN NAT traversal
+• End-to-end media encryption: ZRTP (with SAS verification), SRTP, and DTLS
+• Custom libopus 1.6.1 with DRED (Deep Redundancy packet-loss recovery), FEC, DTX, VOIP (SILK) mode, manual bitrate (6–510 kbps, CBR/VBR), mono/stereo, complexity (1–10), and live RTCP adaptation
+• Full DTMF keypad (0–9, *, #, A–D), call hold, transfer, and real-time call statistics
+• Built-in SIP MESSAGE chat, local contacts, and call history
+• Russian and English UI
+• No ads, no analytics, no telemetry — all data stays locally on your device
+
+Note: Standard Opus and all other codecs are completely unlimited; optional Opus DRED (libopus 1.6.1) has a 45-second preview limit per call without an offline activation key.
