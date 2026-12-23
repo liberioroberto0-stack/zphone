@@ -1077,9 +1077,9 @@ fun SettingsScreen(mgr: SipCoreManager) {
     var activationFeedback by remember { mutableStateOf("") }
     val currentVersion = remember {
         try {
-            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.26"
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.27"
         } catch (_: Exception) {
-            "1.2.26"
+            "1.2.27"
         }
     }
 
@@ -1557,7 +1557,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                                     checkLatestGithubRelease(currentVersion)
                                 }
                                 updateStatus = res.message
-                                updateDownloadUrl = res.apkUrl.ifBlank { res.htmlUrl }
+                                updateDownloadUrl = res.htmlUrl
                                 updateTag = res.tag
                                 checkingUpdates = false
                             }
@@ -1802,8 +1802,6 @@ private fun compareSemver(latest: String, current: String): Int {
 private data class GithubReleaseCheck(
     val message: String,
     val tag: String = "",
-    val apkUrl: String = "",
-    val apkName: String = "",
     val htmlUrl: String = ""
 )
 
@@ -1827,25 +1825,9 @@ private fun checkLatestGithubRelease(currentVersion: String): GithubReleaseCheck
             return GithubReleaseCheck("Релизы не найдены")
         }
         if (compareSemver(tag, currentVersion) > 0) {
-            var apkUrl = ""
-            var apkName = ""
-            val assets = json.optJSONArray("assets")
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val a = assets.optJSONObject(i) ?: continue
-                    val name = a.optString("name", "")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        apkName = name
-                        apkUrl = a.optString("browser_download_url", "")
-                        break
-                    }
-                }
-            }
             GithubReleaseCheck(
                 message = "Доступна новая версия: $tag (у вас v$currentVersion)",
                 tag = tag,
-                apkUrl = apkUrl,
-                apkName = apkName,
                 htmlUrl = htmlUrl
             )
         } else {

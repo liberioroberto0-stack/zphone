@@ -158,8 +158,27 @@ jobs:
             --clobber
           ls -lh android/app/libs/linphone-sdk-android-opus161.aar
 
+      - name: Decode Android release keystore
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ZPHONE_KEYSTORE_PASS: ${{ secrets.ZPHONE_KEYSTORE_PASS }}
+          ZPHONE_KEY_ALIAS: ${{ secrets.ZPHONE_KEY_ALIAS }}
+          ZPHONE_KEY_PASS: ${{ secrets.ZPHONE_KEY_PASS }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_B64" ] || [ -z "$ZPHONE_KEYSTORE_PASS" ] || [ -z "$ZPHONE_KEY_ALIAS" ] || [ -z "$ZPHONE_KEY_PASS" ]; then
+            echo "ERROR: Missing Android signing secrets (ANDROID_KEYSTORE_B64, ZPHONE_KEYSTORE_PASS, ZPHONE_KEY_ALIAS, ZPHONE_KEY_PASS)."
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > android/app/zphone-release.jks
+          chmod 600 android/app/zphone-release.jks
+
       - name: Build Android APK
         working-directory: android
+        env:
+          ZPHONE_KEYSTORE_PATH: zphone-release.jks
+          ZPHONE_KEYSTORE_PASS: ${{ secrets.ZPHONE_KEYSTORE_PASS }}
+          ZPHONE_KEY_ALIAS: ${{ secrets.ZPHONE_KEY_ALIAS }}
+          ZPHONE_KEY_PASS: ${{ secrets.ZPHONE_KEY_PASS }}
         run: |
           EXTRA_ARGS=""
           if [ -f "app/libs/linphone-sdk-android-opus161.aar" ]; then
@@ -176,7 +195,18 @@ jobs:
           gradle assembleRelease $EXTRA_ARGS --no-daemon
           mkdir -p ../dist
           VER=$(grep -oP '(?<=versionName = ")[^"]+' app/build.gradle.kts)
-          cp app/build/outputs/apk/release/app-release.apk "../dist/ZPhone-${VER}-android.apk"
+          APK_OUT="../dist/ZPhone-${VER}-android.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK_OUT"
+          APKSIGNER=$(ls -1 "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$APK_OUT"
+          else
+            test -s "$APK_OUT"
+          fi
+
+      - name: Clean up Android keystore
+        if: always()
+        run: rm -f android/app/zphone-release.jks
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4

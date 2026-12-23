@@ -19,10 +19,10 @@ android {
         applicationId = "org.zphone.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1226
-        versionName = "1.2.26"
+        versionCode = 1227
+        versionName = "1.2.27"
 
-        buildConfigField("String", "BUILD_DATE", "\"21.12.2026\"")
+        buildConfigField("String", "BUILD_DATE", "\"23.12.2026\"")
         buildConfigField("String", "APP_AUTHOR", "\"Halt\"")
         buildConfigField("boolean", "OPUS_DRED_SUPPORTED", if (useOpus161) "true" else "false")
         buildConfigField(
@@ -42,18 +42,32 @@ android {
         }
     }
 
+    val releaseKeystorePath = System.getenv("ZPHONE_KEYSTORE_PATH") ?: "zphone-release.jks"
+    val releaseKeystoreFile = file(releaseKeystorePath)
+    val releaseStorePass = System.getenv("ZPHONE_KEYSTORE_PASS")
+    val releaseKeyAlias = System.getenv("ZPHONE_KEY_ALIAS")
+    val releaseKeyPass = System.getenv("ZPHONE_KEY_PASS")
+    val hasReleaseSigning = releaseKeystoreFile.exists() &&
+        !releaseStorePass.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPass.isNullOrBlank()
+
     signingConfigs {
-        create("zphone") {
-            storeFile = file("zphone-signing.jks")
-            storePassword = System.getenv("ZPHONE_KEYSTORE_PASS") ?: "zphone123"
-            keyAlias = System.getenv("ZPHONE_KEY_ALIAS") ?: "zphone"
-            keyPassword = System.getenv("ZPHONE_KEY_PASS") ?: "zphone123"
+        if (hasReleaseSigning) {
+            create("zphone") {
+                storeFile = releaseKeystoreFile
+                storePassword = releaseStorePass
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPass
+            }
         }
     }
 
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("zphone")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("zphone")
+            }
         }
         release {
             isMinifyEnabled = false
@@ -61,7 +75,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("zphone")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("zphone")
+            }
         }
     }
 
