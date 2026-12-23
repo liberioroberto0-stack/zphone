@@ -1643,22 +1643,30 @@ fun SettingsScreen(mgr: SipCoreManager) {
         if (BuildConfig.CALL_LIMIT_SEC > 0) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.Lock, contentDescription = null, tint = if (licenseUnlocked) Color(0xFF33D17A) else Color(0xFFFFD166))
-                        Text(I18n.tr("Активация ZPhone"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    }
                     val expLbl = LicenseManager.getExpiryLabel(mgr.db)
                     val expSuffix = if (expLbl.isNotBlank()) " (до $expLbl)" else ""
+                    val isRevoked = !licenseUnlocked && LicenseManager.isRevoked(ctx, mgr.db)
+                    val isExpired = !licenseUnlocked && !isRevoked && expLbl.isNotBlank() && LicenseManager.isExpired(ctx, mgr.db)
+                    val statusColor = when {
+                        licenseUnlocked -> Color(0xFF33D17A)
+                        isRevoked || isExpired -> Color(0xFFE05252)
+                        else -> Color(0xFFFFD166)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.Lock, contentDescription = null, tint = statusColor)
+                        Text(I18n.tr("Активация ZPhone"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    }
+                    val statusText = when {
+                        licenseUnlocked -> "Статус: Активировано$expSuffix (Opus DRED без ограничений)"
+                        isRevoked -> "Статус: Ключ деактивирован — ограничение ${BuildConfig.CALL_LIMIT_SEC} сек при включённом Opus DRED (обычный Opus и другие кодеки без ограничений)"
+                        isExpired -> "Статус: Срок действия ключа истёк $expLbl — ограничение ${BuildConfig.CALL_LIMIT_SEC} сек при включённом Opus DRED (обычный Opus и другие кодеки без ограничений)"
+                        else -> "Статус: Ограничение ${BuildConfig.CALL_LIMIT_SEC} сек при включённом Opus DRED (обычный Opus и другие кодеки без ограничений)"
+                    }
                     Text(
-                        I18n.tr(
-                            if (licenseUnlocked)
-                                "Статус: Активировано$expSuffix (Opus DRED без ограничений)"
-                            else
-                                "Статус: Ограничение ${BuildConfig.CALL_LIMIT_SEC} сек при включённом Opus DRED (обычный Opus и другие кодеки без ограничений)"
-                        ),
+                        I18n.tr(statusText),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (licenseUnlocked) Color(0xFF33D17A) else Color(0xFFFFD166)
+                        color = statusColor
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1672,7 +1680,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         IconButton(onClick = {
                             val cb = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             cb.setPrimaryClip(ClipData.newPlainText("Device ID", deviceIdFormatted))
-                            Toast.makeText(ctx, "ID устройства скопирован", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(ctx, I18n.tr("ID устройства скопирован"), Toast.LENGTH_SHORT).show()
                         }) {
                             Icon(Icons.Default.ContentCopy, contentDescription = "Копировать ID")
                         }
@@ -1681,7 +1689,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         OutlinedTextField(
                             value = activationKeyInput,
                             onValueChange = { activationKeyInput = it },
-                            label = { Text(I18n.tr("Ключ активации (ZPH1-...)")) },
+                            label = { Text(I18n.tr("Ключ активации (ZPH1-... / ZPH2-...)")) },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
                         )
@@ -1690,7 +1698,12 @@ fun SettingsScreen(mgr: SipCoreManager) {
                             if (ok) {
                                 activationKeyInput = ""
                                 activationFeedback = "Активация успешна! Ограничение снято."
-                                Toast.makeText(ctx, "Активация успешна!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(ctx, I18n.tr("Активация успешна!"), Toast.LENGTH_SHORT).show()
+                            } else if (LicenseManager.isRevoked(ctx, mgr.db)) {
+                                activationFeedback = "Это устройство заблокировано в списке отзыва."
+                            } else if (LicenseManager.isKeyExpiredForDevice(LicenseManager.getRawDeviceId(ctx), activationKeyInput)) {
+                                val expTxt = LicenseManager.formatKeyExpiry(activationKeyInput)
+                                activationFeedback = "Срок действия этого ключа истёк ($expTxt)."
                             } else {
                                 activationFeedback = "Неверный ключ активации для этого устройства."
                             }

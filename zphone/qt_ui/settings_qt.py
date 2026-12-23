@@ -812,16 +812,26 @@ class SettingsDialogQt(QDialog):
             dev_id = self.controller.get_device_id_formatted()
             exp_lbl = lic.get_expiry_label(self.controller.storage)
             exp_suffix = f" (до {exp_lbl})" if exp_lbl else ""
+            lim = lic.get_call_limit_seconds()
+            revoked = (not unlocked) and lic.is_revoked(self.controller.storage)
+            expired = (not unlocked) and (not revoked) and lic.is_expired(self.controller.storage) and bool(exp_lbl)
 
-            self.lic_status_lbl = QLabel(
-                f"Статус: Активировано{exp_suffix} (Opus DRED без ограничений)"
-                if unlocked
-                else f"Статус: Ограничение {lic.get_call_limit_seconds()} сек при включённом Opus DRED (обычный Opus и другие кодеки без ограничений)"
-            )
+            if unlocked:
+                lic_text = f"Статус: Активировано{exp_suffix} (Opus DRED без ограничений)"
+                lic_color = "#33d17a"
+            elif revoked:
+                lic_text = f"Статус: Ключ деактивирован — ограничение {lim} сек при включённом Opus DRED (обычный Opus и другие кодеки без ограничений)"
+                lic_color = "#e05252"
+            elif expired:
+                lic_text = f"Статус: Срок действия ключа истёк {exp_lbl} — ограничение {lim} сек при включённом Opus DRED (обычный Opus и другие кодеки без ограничений)"
+                lic_color = "#e05252"
+            else:
+                lic_text = f"Статус: Ограничение {lim} сек при включённом Opus DRED (обычный Opus и другие кодеки без ограничений)"
+                lic_color = "#ffd166"
+
+            self.lic_status_lbl = QLabel(lic_text)
             self.lic_status_lbl.setWordWrap(True)
-            self.lic_status_lbl.setStyleSheet(
-                "color: #33d17a; font-weight: 600;" if unlocked else "color: #ffd166; font-weight: 600;"
-            )
+            self.lic_status_lbl.setStyleSheet(f"color: {lic_color}; font-weight: 600;")
             lay.addWidget(self.lic_status_lbl)
 
             dev_row = QHBoxLayout()
@@ -835,7 +845,7 @@ class SettingsDialogQt(QDialog):
             if not unlocked:
                 act_row = QHBoxLayout()
                 self.lic_key_edit = QLineEdit()
-                self.lic_key_edit.setPlaceholderText("Ключ активации (ZPH1-...)")
+                self.lic_key_edit.setPlaceholderText("Ключ активации (ZPH1-... / ZPH2-...)")
                 self.lic_act_btn = QPushButton("Активировать")
                 self.lic_act_btn.clicked.connect(self._on_activate_license)
                 act_row.addWidget(self.lic_key_edit, 1)
@@ -900,6 +910,13 @@ class SettingsDialogQt(QDialog):
             self.lic_key_edit.clear()
             self.lic_key_edit.setVisible(False)
             self.lic_act_btn.setVisible(False)
+        elif lic.is_revoked(self.controller.storage):
+            self.lic_status_lbl.setText(tr("Это устройство заблокировано в списке отзыва"))
+            self.lic_status_lbl.setStyleSheet("color: #e05252; font-weight: 600;")
+        elif lic.is_key_expired_for_device(lic.get_raw_device_id(), key):
+            exp_txt = lic.format_key_expiry(key)
+            self.lic_status_lbl.setText(tr(f"Срок действия этого ключа истёк ({exp_txt})"))
+            self.lic_status_lbl.setStyleSheet("color: #e05252; font-weight: 600;")
         else:
             self.lic_status_lbl.setText(tr("Неверный ключ активации для этого устройства"))
             self.lic_status_lbl.setStyleSheet("color: #e05252; font-weight: 600;")

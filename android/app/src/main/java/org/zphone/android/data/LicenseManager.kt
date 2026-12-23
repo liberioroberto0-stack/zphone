@@ -118,8 +118,8 @@ object LicenseManager {
         db.setSetting(SETTING_LICENSE_KEY, "")
     }
 
-    fun getExpiryLabel(db: ZPhoneDb): String {
-        val cleaned = db.getSetting(SETTING_LICENSE_KEY, "").trim().filterNot { it.isWhitespace() }
+    fun formatKeyExpiry(rawLicenseKey: String): String {
+        val cleaned = rawLicenseKey.trim().filterNot { it.isWhitespace() }
         if (!cleaned.startsWith(KEY_PREFIX_V2)) return ""
         val parts = cleaned.split("-", limit = 3)
         if (parts.size != 3 || parts[1].length != 8 || !parts[1].all { it.isDigit() }) return ""
@@ -127,6 +127,27 @@ object LicenseManager {
         val m = parts[1].substring(4, 6)
         val d = parts[1].substring(6, 8)
         return "$d.$m.$y"
+    }
+
+    fun getExpiryLabel(db: ZPhoneDb): String {
+        return formatKeyExpiry(db.getSetting(SETTING_LICENSE_KEY, ""))
+    }
+
+    fun isKeyExpiredForDevice(rawDeviceId: String, rawLicenseKey: String): Boolean {
+        val cleaned = rawLicenseKey.trim().filterNot { it.isWhitespace() }
+        if (!cleaned.startsWith(KEY_PREFIX_V2)) return false
+        val parts = cleaned.split("-", limit = 3)
+        if (parts.size != 3 || parts[1].length != 8 || !parts[1].all { it.isDigit() }) return false
+        val todayStr = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+        if (todayStr <= parts[1]) return false
+        return verifyKeyForDevice(rawDeviceId, cleaned, checkExpiry = false)
+    }
+
+    fun isExpired(context: Context, db: ZPhoneDb): Boolean {
+        if (!hasCallTimeLimit()) return false
+        val savedKey = db.getSetting(SETTING_LICENSE_KEY, "")
+        if (savedKey.isBlank()) return false
+        return isKeyExpiredForDevice(getRawDeviceId(context), savedKey)
     }
 
     fun verifyKeyForDevice(rawDeviceId: String, rawLicenseKey: String, checkExpiry: Boolean = true): Boolean {

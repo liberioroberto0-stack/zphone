@@ -879,14 +879,19 @@ class SettingsDialog(Adw.PreferencesWindow):
             dev_id = self.controller.get_device_id_formatted()
             exp_lbl = lic.get_expiry_label(self.controller.storage)
             exp_suffix = f" (до {exp_lbl})" if exp_lbl else ""
+            lim = lic.get_call_limit_seconds()
+            if unlocked:
+                lic_sub = f"Активировано{exp_suffix} (Opus DRED без ограничений)"
+            elif lic.is_revoked(self.controller.storage):
+                lic_sub = f"Ключ деактивирован — ограничение {lim} сек при включённом Opus DRED (обычный Opus и другие кодеки без ограничений)"
+            elif lic.is_expired(self.controller.storage) and exp_lbl:
+                lic_sub = f"Срок действия ключа истёк {exp_lbl} — ограничение {lim} сек при включённом Opus DRED (обычный Opus и другие кодеки без ограничений)"
+            else:
+                lic_sub = f"Ограничение {lim} сек при включённом Opus DRED (обычный Opus и другие кодеки без ограничений)"
 
             self.lic_status_row = Adw.ActionRow(
                 title="Статус",
-                subtitle=(
-                    f"Активировано{exp_suffix} (Opus DRED без ограничений)"
-                    if unlocked
-                    else f"Ограничение {lic.get_call_limit_seconds()} сек при включённом Opus DRED (обычный Opus и другие кодеки без ограничений)"
-                ),
+                subtitle=lic_sub,
             )
             lic_grp.add(self.lic_status_row)
 
@@ -898,7 +903,7 @@ class SettingsDialog(Adw.PreferencesWindow):
             lic_grp.add(dev_row)
 
             if not unlocked:
-                self.lic_entry_row = Adw.EntryRow(title="Ключ активации (ZPH1-...)")
+                self.lic_entry_row = Adw.EntryRow(title="Ключ активации (ZPH1-... / ZPH2-...)")
                 act_btn = Gtk.Button(label="Активировать")
                 act_btn.add_css_class("suggested-action")
                 act_btn.set_valign(Gtk.Align.CENTER)
@@ -966,6 +971,11 @@ class SettingsDialog(Adw.PreferencesWindow):
                 )
             self.lic_entry_row.set_text("")
             self.lic_entry_row.set_visible(False)
+        elif lic.is_revoked(self.controller.storage):
+            self.lic_status_row.set_subtitle(tr("Это устройство заблокировано в списке отзыва"))
+        elif lic.is_key_expired_for_device(lic.get_raw_device_id(), key):
+            exp_txt = lic.format_key_expiry(key)
+            self.lic_status_row.set_subtitle(tr(f"Срок действия этого ключа истёк ({exp_txt})"))
         else:
             self.lic_status_row.set_subtitle(tr("Неверный ключ активации для этого устройства"))
 

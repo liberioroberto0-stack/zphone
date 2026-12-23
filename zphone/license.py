@@ -167,12 +167,31 @@ def verify_key_for_device(raw_device_id: str, raw_license_key: str, check_expiry
     return _verify_with_openssl(pub_der, payload, sig_der)
 
 
+def format_key_expiry(raw_license_key: str) -> str:
+    exp = parse_key_expiry(raw_license_key)
+    return exp.strftime("%d.%m.%Y") if exp is not None else ""
+
+
+def is_key_expired_for_device(raw_device_id: str, raw_license_key: str) -> bool:
+    """Return True if raw_license_key is a valid ZPH2 key for this device whose date has passed."""
+    exp = parse_key_expiry(raw_license_key)
+    if exp is None or datetime.date.today() <= exp:
+        return False
+    return verify_key_for_device(raw_device_id, raw_license_key, check_expiry=False)
+
+
 def get_expiry_label(storage) -> str:
     saved = storage.get_setting(SETTING_LICENSE_KEY, "")
-    exp = parse_key_expiry(saved)
-    if exp is None:
-        return ""
-    return exp.strftime("%d.%m.%Y")
+    return format_key_expiry(saved)
+
+
+def is_expired(storage) -> bool:
+    if not has_call_time_limit():
+        return False
+    saved = storage.get_setting(SETTING_LICENSE_KEY, "")
+    if not saved:
+        return False
+    return is_key_expired_for_device(get_raw_device_id(), saved)
 
 
 def get_device_id_sha256(raw_device_id: Optional[str] = None) -> str:
