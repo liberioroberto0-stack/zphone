@@ -12,6 +12,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from . import APP_ID
 from .engine_bridge import PhoneController
+from .i18n import tr
 from .models import ActiveCall, ChatMessage
 from .notifications import NotificationManager
 from .storage import Storage
@@ -34,6 +35,7 @@ class ZPhoneApplication(Adw.Application):
         self.window: Optional[MainWindow] = None
         self.notifications: Optional[NotificationManager] = None
         self.tray: Optional[SystemTrayIcon] = None
+        self._notified_call_ids: set[int] = set()
 
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
@@ -62,6 +64,7 @@ class ZPhoneApplication(Adw.Application):
         self.controller.subscribe("incoming_call", self._on_incoming_call)
         self.controller.subscribe("stop_ringing", lambda: self.notifications and self.notifications.sound.stop_ringing())
         self.controller.subscribe("calls_changed", self._on_calls_changed)
+        self.controller.subscribe("call_limit_reached", self._on_call_limit_reached)
         self.controller.subscribe("message_received", self._on_message_received)
         self.controller.subscribe("accounts_changed", self._update_tray)
 
@@ -82,6 +85,7 @@ class ZPhoneApplication(Adw.Application):
                 self.controller,
                 on_settings_applied=self._on_settings_applied,
                 on_quit_requested=self.quit_app,
+                is_tray_available=lambda: bool(self.tray and self.tray.is_registered),
             )
             if self.start_minimized:
                 self.start_minimized = False
@@ -92,11 +96,14 @@ class ZPhoneApplication(Adw.Application):
 
     def do_shutdown(self) -> None:
         if self.notifications:
+            for cid in list(self._notified_call_ids):
+                self.notifications.clear_call_notification(cid)
+            self._notified_call_ids.clear()
             self.notifications.sound.stop_ringing()
-        if self.tray:
-            self.tray.destroy()
         if self.controller:
             self.controller.stop()
+        if self.tray:
+            self.tray.destroy()
         if self.storage:
             self.storage.close()
         Adw.Application.do_shutdown(self)
@@ -148,6 +155,9 @@ class ZPhoneApplication(Adw.Application):
 
     def _action_accept_call(self, _act, param: GLib.Variant) -> None:
         call_id = param.get_int32()
+        if self.notifications:
+            self.notifications.clear_call_notification(call_id)
+        self._notified_call_ids.discard(call_id)
         self.show_window()
         if self.controller and self.window:
             call = self.controller.active_calls.get(call_id)
@@ -157,6 +167,9 @@ class ZPhoneApplication(Adw.Application):
 
     def _action_decline_call(self, _act, param: GLib.Variant) -> None:
         call_id = param.get_int32()
+        if self.notifications:
+            self.notifications.clear_call_notification(call_id)
+        self._notified_call_ids.discard(call_id)
         if self.controller:
             self.controller.decline_call(call_id)
 
@@ -177,6 +190,7 @@ class ZPhoneApplication(Adw.Application):
         self._update_tray()
 
     def _on_incoming_call(self, call: ActiveCall) -> None:
+        self._notified_call_ids.add(call.call_id)
         if self.notifications:
             self.notifications.notify_incoming_call(
                 call.call_id, call.remote_name, call.remote_uri, call.remote_video
@@ -185,11 +199,23 @@ class ZPhoneApplication(Adw.Application):
         self.show_window()
         self._update_tray()
 
+    def _on_call_limit_reached(self, _call_id: int, limit_sec: int) -> None:
+        if self.window:
+            self.window.show_toast(
+                tr(f"Звонок завершён: лимит Opus DRED ({limit_sec} сек) без ключа активации")
+            )
+
     def _on_calls_changed(self) -> None:
         if not self.controller or not self.notifications:
             return
-        has_incoming = any(c.state == "incoming" for c in self.controller.active_calls.values())
-        if not has_incoming:
+        incoming_ids = {
+            c.call_id for c in self.controller.active_calls.values() if c.state == "incoming"
+        }
+        for cid in list(self._notified_call_ids):
+            if cid not in incoming_ids:
+                self.notifications.clear_call_notification(cid)
+                self._notified_call_ids.discard(cid)
+        if not incoming_ids:
             self.notifications.sound.stop_ringing()
         self._update_tray()
 
@@ -217,16 +243,16 @@ class ZPhoneApplication(Adw.Application):
 
         parts = []
         if self.controller.is_demo:
-            parts.append("Демо-режим")
+            parts.append(tr("Демо-режим"))
         elif not accounts:
-            parts.append("SIP: нет аккаунтов")
+            parts.append(tr("SIP: нет аккаунтов"))
         else:
-            parts.append(f"SIP: {ok_cnt}/{len(accounts)} онлайн")
+            parts.append(tr(f"SIP: {ok_cnt}/{len(accounts)} онлайн"))
 
         if n_calls > 0:
-            parts.append(f"Звонков: {n_calls}")
+            parts.append(tr(f"Звонков: {n_calls}"))
         if unread > 0:
-            parts.append(f"Сообщений: {unread}")
+            parts.append(tr(f"Сообщений: {unread}"))
 
         attention = any(c.state == "incoming" for c in self.controller.active_calls.values()) or unread > 0
         self.tray.update_state(" • ".join(parts), attention=attention)

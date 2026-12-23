@@ -2,12 +2,16 @@ package org.zphone.android.sip
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.system.Os
 import android.view.TextureView
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -93,6 +97,23 @@ class SipCoreManager(private val appContext: Context) {
     private var limitTimerRunnable: Runnable? = null
     private var limitedCallId: String? = null
     private var rtcpAdaptiveRunnable: Runnable? = null
+    private val liveRtcpFile: File by lazy { File(appContext.filesDir, "zphone_live_rtcp.txt") }
+    private var lastLiveRtcpPair: Pair<Int, Int> = -1 to -1
+
+    private fun writeLiveRtcp(loss: Int, dredDur10: Int, force: Boolean = false) {
+        val pair = loss to dredDur10
+        if (!force && pair == lastLiveRtcpPair) return
+        lastLiveRtcpPair = pair
+        try {
+            val tmp = File(appContext.filesDir, "zphone_live_rtcp.tmp")
+            tmp.writeText("$loss $dredDur10\n")
+            if (!tmp.renameTo(liveRtcpFile)) {
+                liveRtcpFile.writeText("$loss $dredDur10\n")
+                tmp.delete()
+            }
+        } catch (_: Exception) {
+        }
+    }
 
     private fun startRtcpAdaptiveLoop(call: Call) {
         stopRtcpAdaptiveLoop()
@@ -105,30 +126,28 @@ class SipCoreManager(private val appContext: Context) {
                     return
                 }
                 val txLoss = try {
-                    cur.audioStats?.senderLossRate ?: 0f
+                    cur.audioStats?.senderLossRate ?: -1f
                 } catch (_: Exception) {
-                    0f
+                    -1f
                 }
-                try {
-                    if (getOpusAutoLoss()) {
-                        val targetLoss = (txLoss.toInt() + if (txLoss > 0.5f) 3 else 0).coerceIn(0, 100)
-                        Os.setenv("ZPHONE_LIVE_OPUS_LOSS", targetLoss.toString(), true)
+                if (txLoss >= 0f) {
+                    val targetLoss = if (getOpusAutoLoss()) {
+                        (txLoss.toInt() + if (txLoss > 0.5f) 3 else 0).coerceIn(0, 100)
                     } else {
-                        Os.unsetenv("ZPHONE_LIVE_OPUS_LOSS")
+                        -1
                     }
-                    if (BuildConfig.OPUS_DRED_SUPPORTED && getOpusDred() && getOpusDynamicDred()) {
-                        val targetDur10 = when {
+                    val targetDur10 = if (BuildConfig.OPUS_DRED_SUPPORTED && getOpusDred() && getOpusDynamicDred()) {
+                        when {
                             txLoss < 1f -> 10
                             txLoss < 5f -> 20
                             txLoss < 15f -> 40
                             txLoss < 30f -> 60
                             else -> 100
                         }
-                        Os.setenv("ZPHONE_LIVE_DRED_DUR", targetDur10.toString(), true)
                     } else {
-                        Os.unsetenv("ZPHONE_LIVE_DRED_DUR")
+                        -1
                     }
-                } catch (_: Exception) {
+                    writeLiveRtcp(targetLoss, targetDur10)
                 }
                 mainHandler.postDelayed(this, 2000L)
             }
@@ -140,21 +159,112 @@ class SipCoreManager(private val appContext: Context) {
     private fun stopRtcpAdaptiveLoop() {
         rtcpAdaptiveRunnable?.let { mainHandler.removeCallbacks(it) }
         rtcpAdaptiveRunnable = null
-        try {
-            Os.unsetenv("ZPHONE_LIVE_OPUS_LOSS")
-            Os.unsetenv("ZPHONE_LIVE_DRED_DUR")
-        } catch (_: Exception) {
-        }
+        writeLiveRtcp(-1, -1, force = true)
     }
 
     private val audioManager: AudioManager by lazy {
         appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
+    private val powerManager: PowerManager by lazy {
+        appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+    }
+    private val connectivityManager: ConnectivityManager by lazy {
+        appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    }
     private var audioFocusRequest: AudioFocusRequest? = null
+    private var audioFocusForComm: Boolean = false
     private var speakerRequested: Boolean = false
+    private var partialWakeLock: PowerManager.WakeLock? = null
+    private var proximityWakeLock: PowerManager.WakeLock? = null
+    private var networkCallbackRegistered: Boolean = false
+    private var audioDeviceCallbackRegistered: Boolean = false
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            reRouteActiveCallOnDeviceChange()
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            reRouteActiveCallOnDeviceChange()
+        }
+    }
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            mainHandler.post {
+                refreshLocalDirectUri()
+                refreshRegisters()
+                notifyServiceStatus()
+            }
+        }
+
+        override fun onLost(network: Network) {
+            mainHandler.post {
+                refreshLocalDirectUri()
+                notifyServiceStatus()
+            }
+        }
+    }
+
+    private fun reRouteActiveCallOnDeviceChange() {
+        mainHandler.post {
+            val c = core ?: return@post
+            val call = c.currentCall ?: c.calls.firstOrNull() ?: return@post
+            if (call.state == Call.State.StreamsRunning || call.state == Call.State.Connected) {
+                routeAudioForCall(call, speakerRequested)
+                _activeCall.value = buildCallUi(call, call.state)
+            }
+        }
+    }
+
+    private fun updateCallWakeLocks(active: Boolean, useProximity: Boolean) {
+        try {
+            if (active) {
+                if (partialWakeLock == null) {
+                    partialWakeLock = powerManager.newWakeLock(
+                        PowerManager.PARTIAL_WAKE_LOCK,
+                        "ZPhone:ActiveCallWakeLock"
+                    ).apply { setReferenceCounted(false) }
+                }
+                if (partialWakeLock?.isHeld == false) {
+                    partialWakeLock?.acquire(4 * 60 * 60 * 1000L)
+                }
+            } else {
+                if (partialWakeLock?.isHeld == true) {
+                    partialWakeLock?.release()
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        try {
+            if (active && useProximity) {
+                if (proximityWakeLock == null &&
+                    powerManager.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)
+                ) {
+                    proximityWakeLock = powerManager.newWakeLock(
+                        PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK,
+                        "ZPhone:ProximityWakeLock"
+                    ).apply { setReferenceCounted(false) }
+                }
+                if (proximityWakeLock?.isHeld == false) {
+                    proximityWakeLock?.acquire(4 * 60 * 60 * 1000L)
+                }
+            } else {
+                if (proximityWakeLock?.isHeld == true) {
+                    proximityWakeLock?.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY)
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
 
     private fun acquireCallAudioFocus(forCommunication: Boolean) {
         try {
+            if (audioFocusRequest != null && audioFocusForComm != forCommunication) {
+                audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+                audioFocusRequest = null
+            }
             if (audioFocusRequest == null) {
                 val attrs = AudioAttributes.Builder()
                     .setUsage(
@@ -171,6 +281,7 @@ class SipCoreManager(private val appContext: Context) {
                     .build()
                 audioManager.requestAudioFocus(req)
                 audioFocusRequest = req
+                audioFocusForComm = forCommunication
             }
             if (forCommunication && audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
                 audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
@@ -181,6 +292,8 @@ class SipCoreManager(private val appContext: Context) {
 
     private fun releaseCallAudioFocus() {
         speakerRequested = false
+        audioFocusForComm = false
+        updateCallWakeLocks(active = false, useProximity = false)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 audioManager.clearCommunicationDevice()
@@ -203,6 +316,12 @@ class SipCoreManager(private val appContext: Context) {
         val c = core ?: return
         speakerRequested = toSpeaker
         acquireCallAudioFocus(forCommunication = true)
+        val isVideo = try {
+            call.currentParams.isVideoEnabled || call.remoteParams?.isVideoEnabled == true
+        } catch (_: Exception) {
+            false
+        }
+        updateCallWakeLocks(active = true, useProximity = !toSpeaker && !isVideo)
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -243,6 +362,7 @@ class SipCoreManager(private val appContext: Context) {
         }
 
         try {
+            c.reloadSoundDevices()
             val devs = c.extendedAudioDevices
             val playDevs = devs.filter { it.hasCapability(AudioDevice.Capabilities.CapabilityPlay) }
             val recDevs = devs.filter { it.hasCapability(AudioDevice.Capabilities.CapabilityRecord) }
@@ -276,6 +396,31 @@ class SipCoreManager(private val appContext: Context) {
 
     fun getDeviceIdFormatted(): String = LicenseManager.getFormattedDeviceId(appContext)
 
+    fun refreshLicenseStatus() {
+        _licenseUnlocked.value = LicenseManager.isUnlocked(appContext, db)
+    }
+
+    fun hasActiveConnectedCall(): Boolean {
+        val calls = core?.calls ?: return false
+        return calls.any {
+            it.state == Call.State.Connected ||
+                it.state == Call.State.StreamsRunning ||
+                it.state == Call.State.OutgoingInit ||
+                it.state == Call.State.OutgoingProgress ||
+                it.state == Call.State.OutgoingRinging ||
+                it.state == Call.State.Paused
+        }
+    }
+
+    fun getCurrentCallDurationSec(): Int {
+        val c = core ?: return 0
+        val call = c.currentCall ?: c.calls.firstOrNull() ?: return 0
+        val cid = call.callLog.callId ?: call.hashCode().toString()
+        val connAt = callConnectedAt[cid]
+        val wall = if (connAt != null) ((System.currentTimeMillis() / 1000L) - connAt).toInt().coerceAtLeast(0) else 0
+        return maxOf(call.duration, wall)
+    }
+
     fun refreshRevocationListAsync() {
         if (db.getSetting("update_check_enabled", "1") != "1") return
         Thread {
@@ -305,6 +450,7 @@ class SipCoreManager(private val appContext: Context) {
     }
 
     private fun startCallLimitTimerIfNeeded(call: Call, cid: String) {
+        refreshLicenseStatus()
         if (!LicenseManager.hasCallTimeLimit() || _licenseUnlocked.value) return
         if (!isCallUsingOpus(call) || !getOpusDred()) return
         if (limitedCallId == cid && limitTimerRunnable != null) return
@@ -317,14 +463,14 @@ class SipCoreManager(private val appContext: Context) {
 
         val tick = object : Runnable {
             override fun run() {
-                if (_licenseUnlocked.value || !getOpusDred()) {
+                if (_licenseUnlocked.value) {
                     stopCallLimitTimer()
                     return
                 }
                 val remSec = ((deadlineMs - System.currentTimeMillis() + 999L) / 1000L).toInt()
                 if (remSec <= 0) {
                     stopCallLimitTimer()
-                    _lastCallStatus.value = "Лимит Opus DRED ($limitSec сек) — активируйте ZPhone в Настройках"
+                    _lastCallStatus.value = I18n.tr("Лимит Opus DRED ($limitSec сек) — активируйте ZPhone в Настройках")
                     try {
                         call.terminate()
                     } catch (_: Exception) {
@@ -352,6 +498,7 @@ class SipCoreManager(private val appContext: Context) {
     var onCallEndedAlert: (() -> Unit)? = null
     var onMessageAlert: ((ChatMsg) -> Unit)? = null
     var onStatusChanged: ((String) -> Unit)? = null
+    var onCallActiveChanged: ((Boolean) -> Unit)? = null
 
     private val listener = object : CoreListenerStub() {
         override fun onAccountRegistrationStateChanged(
@@ -383,13 +530,17 @@ class SipCoreManager(private val appContext: Context) {
         ) {
             val cid = call.callLog.callId ?: call.hashCode().toString()
             if (state == Call.State.OutgoingInit || state == Call.State.OutgoingProgress) {
+                onCallActiveChanged?.invoke(true)
                 acquireCallAudioFocus(forCommunication = true)
                 routeAudioForCall(call, speakerRequested)
             }
 
             if (state == Call.State.Connected || state == Call.State.StreamsRunning || state == Call.State.UpdatedByRemote) {
+                onCallActiveChanged?.invoke(true)
                 if (!callConnectedAt.containsKey(cid) && (state == Call.State.Connected || state == Call.State.StreamsRunning)) {
                     callConnectedAt[cid] = System.currentTimeMillis() / 1000L
+                }
+                if (state == Call.State.Connected || state == Call.State.StreamsRunning) {
                     routeAudioForCall(call, speakerRequested)
                 }
                 if (state == Call.State.StreamsRunning && isCallUsingOpus(call)) {
@@ -408,7 +559,9 @@ class SipCoreManager(private val appContext: Context) {
                     core.stopRinging()
                 } catch (_: Exception) {
                 }
-                acquireCallAudioFocus(forCommunication = false)
+                if (!hasActiveConnectedCall()) {
+                    acquireCallAudioFocus(forCommunication = false)
+                }
                 _incomingCall.value = ui
                 onIncomingCallAlert?.invoke(ui)
             } else if (state == Call.State.IncomingEarlyMedia) {
@@ -423,7 +576,7 @@ class SipCoreManager(private val appContext: Context) {
 
             if (state == Call.State.End || state == Call.State.Error || state == Call.State.Released) {
                 if (state == Call.State.Error && message.isNotBlank()) {
-                    _lastCallStatus.value = "Ошибка вызова: $message"
+                    _lastCallStatus.value = I18n.tr("Ошибка вызова: $message")
                 }
                 if (callLoggedSet.add(cid)) {
                     val connAt = callConnectedAt.remove(cid)
@@ -452,9 +605,11 @@ class SipCoreManager(private val appContext: Context) {
                     refreshHistoryFlow()
                 }
                 if (core.callsNb == 0) {
+                    core.isMicEnabled = true
                     stopCallLimitTimer()
                     stopRtcpAdaptiveLoop()
                     releaseCallAudioFocus()
+                    onCallActiveChanged?.invoke(false)
                     _activeCall.value = null
                     _incomingCall.value = null
                     onCallEndedAlert?.invoke()
@@ -465,7 +620,9 @@ class SipCoreManager(private val appContext: Context) {
                     val next = core.currentCall ?: core.calls.firstOrNull()
                     _activeCall.value = next?.let { buildCallUi(it, it.state) }
                 }
-            } else {
+            } else if (state != Call.State.IncomingReceived && state != Call.State.PushIncomingReceived && state != Call.State.IncomingEarlyMedia) {
+                _activeCall.value = ui
+            } else if (_activeCall.value == null) {
                 _activeCall.value = ui
             }
             notifyServiceStatus()
@@ -511,6 +668,12 @@ class SipCoreManager(private val appContext: Context) {
             refreshLocalDirectUri()
             return
         }
+        // Set live RTCP file path ONCE before starting liblinphone audio threads (zero setenv race)
+        try {
+            Os.setenv("ZPHONE_LIVE_RTCP_FILE", liveRtcpFile.absolutePath, true)
+        } catch (_: Exception) {
+        }
+        writeLiveRtcp(-1, -1, force = true)
         val factory = Factory.instance()
         val rcFile = File(appContext.filesDir, "linphonerc").absolutePath
         val c = factory.createCore(rcFile, null, appContext)
@@ -548,6 +711,21 @@ class SipCoreManager(private val appContext: Context) {
         c.addListener(listener)
         c.start()
         core = c
+
+        if (!audioDeviceCallbackRegistered) {
+            try {
+                audioManager.registerAudioDeviceCallback(audioDeviceCallback, mainHandler)
+                audioDeviceCallbackRegistered = true
+            } catch (_: Exception) {
+            }
+        }
+        if (!networkCallbackRegistered) {
+            try {
+                connectivityManager.registerDefaultNetworkCallback(networkCallback)
+                networkCallbackRegistered = true
+            } catch (_: Exception) {
+            }
+        }
 
         syncAllAccounts()
         applySavedCodecs()
@@ -703,8 +881,7 @@ class SipCoreManager(private val appContext: Context) {
 
     private fun isDirectIpInput(raw: String): Boolean {
         val stripped = raw.trim()
-            .removePrefix("sip:")
-            .removePrefix("sips:")
+            .replace(Regex("^sips?:", RegexOption.IGNORE_CASE), "")
             .substringBefore(';')
         val hostPart = if (stripped.contains("@")) stripped.substringAfter("@") else stripped
         return org.zphone.android.data.isIpOrHostPort(hostPart)
@@ -713,6 +890,7 @@ class SipCoreManager(private val appContext: Context) {
     // Calls (supports both SIP server and Direct IP calls without any account!)
     fun makeCall(rawTarget: String, withVideo: Boolean): Boolean {
         val c = core ?: return false
+        c.isMicEnabled = true
         _lastCallStatus.value = ""
         speakerRequested = false
         val trimmed = rawTarget.trim()
@@ -757,9 +935,13 @@ class SipCoreManager(private val appContext: Context) {
         val c = core ?: return
         c.stopRinging()
         val call = c.calls.firstOrNull {
-            it.state == Call.State.IncomingReceived || it.state == Call.State.PushIncomingReceived
+            it.state == Call.State.IncomingReceived ||
+                it.state == Call.State.PushIncomingReceived ||
+                it.state == Call.State.IncomingEarlyMedia
         } ?: return
+        c.isMicEnabled = true
         speakerRequested = false
+        onCallActiveChanged?.invoke(true)
         acquireCallAudioFocus(forCommunication = true)
         val params = c.createCallParams(call) ?: return
         params.isAudioEnabled = true
@@ -773,7 +955,9 @@ class SipCoreManager(private val appContext: Context) {
         val c = core ?: return
         c.stopRinging()
         val call = c.calls.firstOrNull {
-            it.state == Call.State.IncomingReceived || it.state == Call.State.PushIncomingReceived
+            it.state == Call.State.IncomingReceived ||
+                it.state == Call.State.PushIncomingReceived ||
+                it.state == Call.State.IncomingEarlyMedia
         } ?: return
         call.decline(Reason.Declined)
     }
@@ -839,7 +1023,8 @@ class SipCoreManager(private val appContext: Context) {
     fun blindTransfer(target: String) {
         val c = core ?: return
         val call = c.currentCall ?: c.calls.firstOrNull() ?: return
-        val defDomain = db.listAccounts().firstOrNull { it.isDefault && it.enabled }?.domain ?: ""
+        val enabledAccounts = db.listAccounts().filter { it.enabled }
+        val defDomain = (enabledAccounts.firstOrNull { it.isDefault } ?: enabledAccounts.firstOrNull())?.domain ?: ""
         val addr = c.interpretUrl(normalizeSipUri(target, defDomain)) ?: return
         call.transferTo(addr)
     }
@@ -1118,19 +1303,19 @@ class SipCoreManager(private val appContext: Context) {
             else -> "None"
         }
         return CallStatsUi(
-            audioCodec = aPt?.let { "${it.mimeType.uppercase()} ${it.clockRate / 1000}кГц/${it.channels}к" } ?: "—",
+            audioCodec = aPt?.let { I18n.tr("${it.mimeType.uppercase()} ${it.clockRate / 1000} кГц / ${it.channels} кан.") } ?: "—",
             audioFmtp = aPt?.recvFmtp ?: "",
-            videoCodec = vPt?.let { "${it.mimeType.uppercase()} ${it.clockRate / 1000}кГц" } ?: "—",
-            durationSec = call.duration,
-            rttMs = (aStats?.roundTripDelay ?: 0f) * 1000f,
-            rxLossPct = aStats?.receiverLossRate ?: 0f,
-            txLossPct = aStats?.senderLossRate ?: 0f,
-            jitterMs = (aStats?.receiverInterarrivalJitter ?: 0f) * 1000f,
-            jitterBufMs = aStats?.jitterBufferSizeMs ?: 0f,
-            audioDownKbps = aStats?.downloadBandwidth ?: 0f,
-            audioUpKbps = aStats?.uploadBandwidth ?: 0f,
-            videoDownKbps = vStats?.downloadBandwidth ?: 0f,
-            videoUpKbps = vStats?.uploadBandwidth ?: 0f,
+            videoCodec = vPt?.let { I18n.tr("${it.mimeType.uppercase()} ${it.clockRate / 1000} кГц") } ?: "—",
+            durationSec = getCurrentCallDurationSec(),
+            rttMs = ((aStats?.roundTripDelay ?: 0f) * 1000f).coerceAtLeast(0f),
+            rxLossPct = (aStats?.receiverLossRate ?: 0f).coerceAtLeast(0f),
+            txLossPct = (aStats?.senderLossRate ?: 0f).coerceAtLeast(0f),
+            jitterMs = ((aStats?.receiverInterarrivalJitter ?: 0f) * 1000f).coerceAtLeast(0f),
+            jitterBufMs = (aStats?.jitterBufferSizeMs ?: 0f).coerceAtLeast(0f),
+            audioDownKbps = (aStats?.downloadBandwidth ?: 0f).coerceAtLeast(0f),
+            audioUpKbps = (aStats?.uploadBandwidth ?: 0f).coerceAtLeast(0f),
+            videoDownKbps = (vStats?.downloadBandwidth ?: 0f).coerceAtLeast(0f),
+            videoUpKbps = (vStats?.uploadBandwidth ?: 0f).coerceAtLeast(0f),
             iceState = aStats?.iceState?.name ?: "—",
             encryption = enc,
             zrtpCipher = aStats?.zrtpCipherAlgo ?: "",
@@ -1228,7 +1413,7 @@ class SipCoreManager(private val appContext: Context) {
         val okCnt = accs.count { it.regState == "ok" }
         val status = buildString {
             if (accs.isNotEmpty()) {
-                append("SIP: $okCnt/${accs.size} онлайн • ")
+                append(I18n.tr("SIP: $okCnt/${accs.size} онлайн") + " • ")
             }
             append("IP: ${_localDirectUri.value}")
         }
@@ -1238,7 +1423,22 @@ class SipCoreManager(private val appContext: Context) {
     @Synchronized
     fun shutdown() {
         stopCallLimitTimer()
+        stopRtcpAdaptiveLoop()
         releaseCallAudioFocus()
+        if (audioDeviceCallbackRegistered) {
+            try {
+                audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
+            } catch (_: Exception) {
+            }
+            audioDeviceCallbackRegistered = false
+        }
+        if (networkCallbackRegistered) {
+            try {
+                connectivityManager.unregisterNetworkCallback(networkCallback)
+            } catch (_: Exception) {
+            }
+            networkCallbackRegistered = false
+        }
         try {
             core?.let {
                 it.calls.forEach { call -> call.terminate() }

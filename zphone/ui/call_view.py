@@ -9,7 +9,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk
 
 from ..engine_bridge import PhoneController, VIDEO_PREVIEW, VIDEO_REMOTE
-from ..i18n import tr
+from ..i18n import tr, translate_gtk_tree
 from ..models import ActiveCall, format_duration
 
 STATE_RU = {
@@ -104,10 +104,6 @@ class CallView(Gtk.Box):
         self.call_status_label.add_css_class("call-stage-subtitle")
         self.audio_center.append(self.call_status_label)
 
-        self.limit_label = Gtk.Label(label="")
-        self.limit_label.set_visible(False)
-        self.audio_center.append(self.limit_label)
-
         stage_base = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         stage_base.set_hexpand(True)
         stage_base.set_vexpand(True)
@@ -167,6 +163,12 @@ class CallView(Gtk.Box):
         top_row.append(self.qos_label)
 
         top_overlay.append(top_row)
+
+        self.limit_label = Gtk.Label(label="")
+        self.limit_label.set_halign(Gtk.Align.CENTER)
+        self.limit_label.set_visible(False)
+        top_overlay.append(self.limit_label)
+
         stage_overlay.add_overlay(top_overlay)
 
         # Bottom-right overlay: Local camera Picture-in-Picture
@@ -328,7 +330,7 @@ class CallView(Gtk.Box):
             dur = max(dur, int(time.time()) - call.connected_at)
         parts = [format_duration(dur)]
         if call.audio_codec:
-            parts.append(call.audio_codec)
+            parts.append(tr(call.audio_codec))
         if call.rtt_ms > 0:
             parts.append(f"RTT {call.rtt_ms:.0f}ms")
         if call.jitter_ms > 0:
@@ -358,7 +360,7 @@ class CallView(Gtk.Box):
         if len(calls) > 1:
             self.call_tabs_box.set_visible(True)
             for c in calls:
-                lbl = f"{c.remote_name} ({STATE_RU.get(c.state, c.state)})"
+                lbl = f"{c.remote_name} ({tr(STATE_RU.get(c.state, c.state))})"
                 btn = Gtk.ToggleButton(label=lbl)
                 btn.set_active(call is not None and c.call_id == call.call_id)
                 btn.connect("clicked", self._on_switch_call, c.call_id)
@@ -381,10 +383,10 @@ class CallView(Gtk.Box):
         if call.is_recording:
             st_ru += tr("  •  ● ЗАПИСЬ")
         self.call_status_label.set_label(st_ru)
-        rem = getattr(self.controller, "remaining_call_limit_sec", None)
+        rem = self.controller.get_call_remaining_limit(call.call_id)
         if rem is not None:
             self.limit_label.set_markup(
-                tr(f'<span foreground="#FFD166"><b>Лимит Opus DRED: осталось {rem} сек</b></span>')
+                f'<span foreground="#FFD166"><b>{GLib.markup_escape_text(tr(f"Лимит Opus DRED: осталось {rem} сек"))}</b></span>'
             )
             self.limit_label.set_visible(True)
         else:
@@ -405,16 +407,16 @@ class CallView(Gtk.Box):
             if call.sas_verified:
                 self.zrtp_box.add_css_class("zrtp-verified")
                 self.zrtp_icon.set_from_icon_name("security-high-symbolic")
-                self.zrtp_title.set_markup("<b>ZRTP подтверждён</b>")
-                self.zrtp_detail.set_label(algo_info or "Защищённое соединение")
-                self.zrtp_verify_btn.set_label("Сбросить")
+                self.zrtp_title.set_markup(f"<b>{GLib.markup_escape_text(tr('ZRTP подтверждён'))}</b>")
+                self.zrtp_detail.set_label(algo_info or tr("Защищённое соединение"))
+                self.zrtp_verify_btn.set_label(tr("Сбросить"))
                 self.zrtp_verify_btn.remove_css_class("suggested-action")
             else:
                 self.zrtp_box.add_css_class("zrtp-unverified")
                 self.zrtp_icon.set_from_icon_name("security-medium-symbolic")
-                self.zrtp_title.set_markup("<b>ZRTP активен — сверьте код SAS</b>")
-                self.zrtp_detail.set_label(algo_info or "Назовите код собеседнику для проверки")
-                self.zrtp_verify_btn.set_label("Подтвердить SAS")
+                self.zrtp_title.set_markup(f"<b>{GLib.markup_escape_text(tr('ZRTP активен — сверьте код SAS'))}</b>")
+                self.zrtp_detail.set_label(algo_info or tr("Назовите код собеседнику для проверки"))
+                self.zrtp_verify_btn.set_label(tr("Подтвердить SAS"))
                 self.zrtp_verify_btn.add_css_class("suggested-action")
             self.zrtp_sas_label.set_label(call.sas_token or "----")
             self.zrtp_sas_label.set_visible(bool(call.sas_token))
@@ -422,14 +424,14 @@ class CallView(Gtk.Box):
         elif call.encrypted:
             self.zrtp_box.add_css_class("zrtp-verified")
             self.zrtp_icon.set_from_icon_name("security-high-symbolic")
-            self.zrtp_title.set_markup(f"<b>Шифрование: {call.encryption_mode}</b>")
-            self.zrtp_detail.set_label("Медиапоток зашифрован")
+            self.zrtp_title.set_markup(f"<b>{GLib.markup_escape_text(tr(f'Шифрование: {call.encryption_mode}'))}</b>")
+            self.zrtp_detail.set_label(tr("Медиапоток зашифрован"))
             self.zrtp_sas_label.set_visible(False)
             self.zrtp_verify_btn.set_visible(False)
         else:
             self.zrtp_icon.set_from_icon_name("security-low-symbolic")
-            self.zrtp_title.set_markup("<b>Без шифрования</b>")
-            self.zrtp_detail.set_label("Ожидание ZRTP / SRTP...")
+            self.zrtp_title.set_markup(f"<b>{GLib.markup_escape_text(tr('Без шифрования'))}</b>")
+            self.zrtp_detail.set_label(tr("Ожидание ZRTP / SRTP..."))
             self.zrtp_sas_label.set_visible(False)
             self.zrtp_verify_btn.set_visible(False)
 
@@ -469,7 +471,7 @@ class CallView(Gtk.Box):
         new_val = not call.sas_verified
         self.controller.set_zrtp_verified(call.call_id, new_val)
         self.on_toast(
-            "ZRTP SAS подтверждён и сохранён в кэше" if new_val else "Подтверждение ZRTP SAS сброшено"
+            tr("ZRTP SAS подтверждён и сохранён в кэше" if new_val else "Подтверждение ZRTP SAS сброшено")
         )
 
     def _on_mute(self, _btn: Gtk.Button) -> None:
@@ -506,9 +508,9 @@ class CallView(Gtk.Box):
             return
         rec = self.controller.toggle_recording(call.call_id)
         if rec:
-            self.on_toast(f"Запись начата: {call.recording_path}")
+            self.on_toast(tr(f"Запись начата: {call.recording_path}"))
         else:
-            self.on_toast("Запись остановлена")
+            self.on_toast(tr("Запись остановлена"))
 
     def _on_hangup(self, _btn: Gtk.Button) -> None:
         call = self._selected_call()
@@ -520,7 +522,7 @@ class CallView(Gtk.Box):
         if not call:
             return
         parent = self.get_root()
-        win = Adw.Window(title="Статистика текущего звонка", modal=True, transient_for=parent)
+        win = Adw.Window(title=tr("Статистика текущего звонка"), modal=True, transient_for=parent)
         win.set_default_size(380, -1)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -562,17 +564,17 @@ class CallView(Gtk.Box):
             lbl.set_label("\n".join(lines))
             return True
 
-        _render()
-        GLib.timeout_add(1000, _render)
         win.set_content(box)
         win.present()
+        _render()
+        GLib.timeout_add(1000, _render)
 
     def _on_transfer(self, _btn: Gtk.Button) -> None:
         call = self._selected_call()
         if not call:
             return
         parent = self.get_root()
-        win = Adw.Window(title="Перевод звонка (Transfer)", modal=True, transient_for=parent)
+        win = Adw.Window(title=tr("Перевод звонка (Transfer)"), modal=True, transient_for=parent)
         win.set_default_size(400, -1)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -624,4 +626,5 @@ class CallView(Gtk.Box):
 
         box.append(content)
         win.set_content(box)
+        translate_gtk_tree(win)
         win.present()

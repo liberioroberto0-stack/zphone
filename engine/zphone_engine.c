@@ -25,6 +25,7 @@
 #include <linphone/api/c-audio-device.h>
 #include <linphone/api/c-auth-info.h>
 #include <linphone/api/c-call.h>
+#include <linphone/api/c-call-log.h>
 #include <linphone/api/c-call-stats.h>
 #include <linphone/api/c-chat-message.h>
 #include <linphone/api/c-chat-message-cbs.h>
@@ -61,6 +62,7 @@
   #include <pthread.h>
   #include <strings.h>
   #include <sys/stat.h>
+  #include <unistd.h>
   typedef pthread_mutex_t ZMutex;
   static inline void zmutex_init(ZMutex *m)   { pthread_mutex_init(m, NULL); }
   static inline void zmutex_lock(ZMutex *m)   { pthread_mutex_lock(m); }
@@ -433,6 +435,9 @@ static CallSlot *find_call_slot_by_id(ZPhoneEngine *eng, int call_id) {
 static CallSlot *find_or_register_call(ZPhoneEngine *eng, LinphoneCall *call, int account_id_hint) {
     for (int i = 0; i < MAX_CALLS; i++) {
         if (eng->calls[i].call == call) {
+            if (account_id_hint > 0) {
+                eng->calls[i].account_id = account_id_hint;
+            }
             return &eng->calls[i];
         }
     }
@@ -443,8 +448,11 @@ static CallSlot *find_or_register_call(ZPhoneEngine *eng, LinphoneCall *call, in
             eng->calls[i].account_id = account_id_hint;
             eng->calls[i].record_path[0] = '\0';
             if (account_id_hint == 0) {
-                const LinphoneAddress *to = linphone_call_get_to_address(call);
-                eng->calls[i].account_id = find_account_id_for_address(eng, to);
+                const LinphoneCallLog *clog = linphone_call_get_call_log(call);
+                const LinphoneAddress *local_addr = clog
+                    ? linphone_call_log_get_local_address(clog)
+                    : linphone_call_get_to_address(call);
+                eng->calls[i].account_id = find_account_id_for_address(eng, local_addr);
             }
             return &eng->calls[i];
         }
@@ -494,14 +502,14 @@ static void emit_encryption_update(ZPhoneEngine *eng, CallSlot *slot) {
     const char *sas = linphone_call_get_authentication_token(slot->call);
     int verified = linphone_call_get_authentication_token_verified(slot->call) ? 1 : 0;
 
-    const char *cipher = "";
-    const char *key_ag = "";
+    char cipher[64] = "";
+    char key_ag[64] = "";
     LinphoneCallStats *astats = linphone_call_get_audio_stats(slot->call);
     if (astats) {
         const char *c = linphone_call_stats_get_zrtp_cipher_algo(astats);
         const char *k = linphone_call_stats_get_zrtp_key_agreement_algo(astats);
-        if (c) cipher = c;
-        if (k) key_ag = k;
+        if (c) snprintf(cipher, sizeof(cipher), "%s", c);
+        if (k) snprintf(key_ag, sizeof(key_ag), "%s", k);
         linphone_call_stats_unref(astats);
     }
 
@@ -777,7 +785,35 @@ ZPhoneEngine *zphone_engine_create(
     }
 
     LinphoneFactory *factory = linphone_factory_get();
-#ifndef _WIN32
+#ifdef _WIN32
+    {
+        HMODULE hm = NULL;
+        char mod_path[MAX_PATH] = {0};
+        if (GetModuleHandleExA(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                (LPCSTR)&zphone_engine_create,
+                &hm) &&
+            GetModuleFileNameA(hm, mod_path, MAX_PATH) > 0) {
+            char *slash = strrchr(mod_path, '\\');
+            if (!slash) slash = strrchr(mod_path, '/');
+            if (slash) {
+                *slash = '\0';
+                char share_dir[MAX_PATH + 32];
+                snprintf(share_dir, sizeof(share_dir), "%s\\share", mod_path);
+                DWORD attr = GetFileAttributesA(share_dir);
+                if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
+                    linphone_factory_set_top_resources_dir(factory, share_dir);
+                }
+                char plugins_dir[MAX_PATH + 64];
+                snprintf(plugins_dir, sizeof(plugins_dir), "%s\\lib\\mediastreamer\\plugins", mod_path);
+                attr = GetFileAttributesA(plugins_dir);
+                if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
+                    linphone_factory_set_msplugins_dir(factory, plugins_dir);
+                }
+            }
+        }
+    }
+#else
     if (access("/usr/share/belr/grammars/vcard_grammar", R_OK) == 0) {
         linphone_factory_set_top_resources_dir(factory, "/usr/share");
     }
@@ -870,9 +906,20 @@ void zphone_engine_iterate(ZPhoneEngine *engine) {
 void zphone_engine_destroy(ZPhoneEngine *engine) {
     if (!engine) return;
     if (engine->core) {
+        if (engine->core_cbs) {
+            linphone_core_remove_callbacks(engine->core, engine->core_cbs);
+        }
+        linphone_core_set_user_data(engine->core, NULL);
         if (engine->started) {
             linphone_core_stop(engine->core);
             engine->started = 0;
+        }
+        for (int i = 0; i < MAX_ACCOUNTS; i++) {
+            if (engine->accounts[i].account) {
+                linphone_account_unref(engine->accounts[i].account);
+                engine->accounts[i].account = NULL;
+                engine->accounts[i].account_id = 0;
+            }
         }
         if (engine->core_cbs) {
             linphone_core_cbs_unref(engine->core_cbs);
@@ -1010,12 +1057,14 @@ int zphone_engine_sync_account(
         }
     }
 
-    if ((stun_server && stun_server[0]) || ice_enabled) {
+    {
         LinphoneNatPolicy *nat = linphone_core_create_nat_policy(engine->core);
         if (nat) {
             if (stun_server && stun_server[0]) {
                 linphone_nat_policy_set_stun_server(nat, stun_server);
                 linphone_nat_policy_enable_stun(nat, TRUE);
+            } else {
+                linphone_nat_policy_enable_stun(nat, FALSE);
             }
             linphone_nat_policy_enable_ice(nat, ice_enabled ? TRUE : FALSE);
             linphone_account_params_set_nat_policy(params, nat);
@@ -1143,6 +1192,11 @@ int zphone_engine_call(
 
     if (!call) return -3;
 
+    LinphoneCallState st = linphone_call_get_state(call);
+    if (st == LinphoneCallStateError || st == LinphoneCallStateEnd || st == LinphoneCallStateReleased) {
+        return -4;
+    }
+
     CallSlot *slot = find_or_register_call(engine, call, account_id);
     if (slot) {
         snprintf(slot->record_path, sizeof(slot->record_path), "%s", rec_path);
@@ -1259,11 +1313,13 @@ int zphone_engine_start_recording(ZPhoneEngine *engine, int call_id, const char 
     if (!slot || !slot->call) return -1;
 
     if (filepath && filepath[0] && strcmp(filepath, slot->record_path) != 0) {
-        LinphoneCallParams *params = linphone_core_create_call_params(engine->core, slot->call);
-        linphone_call_params_set_record_file(params, filepath);
-        linphone_call_update(slot->call, params);
-        linphone_call_params_unref(params);
-        snprintf(slot->record_path, sizeof(slot->record_path), "%s", filepath);
+        if (!slot->record_path[0]) {
+            LinphoneCallParams *params = linphone_core_create_call_params(engine->core, slot->call);
+            linphone_call_params_set_record_file(params, filepath);
+            linphone_call_update(slot->call, params);
+            linphone_call_params_unref(params);
+            snprintf(slot->record_path, sizeof(slot->record_path), "%s", filepath);
+        }
     }
 
     linphone_call_start_recording(slot->call);
@@ -1549,7 +1605,7 @@ void zphone_engine_set_audio_ptime(ZPhoneEngine *engine, int upload_ptime, int d
     linphone_core_set_download_ptime(engine->core, download_ptime);
 }
 
-void zphone_engine_set_opus_params_ex(
+void zphone_engine_set_opus_params_v2(
     ZPhoneEngine *engine,
     int max_rate_hz,
     int use_fec,
@@ -1557,7 +1613,8 @@ void zphone_engine_set_opus_params_ex(
     int use_dred,
     int dred_duration_ms,
     int bitrate_kbps,
-    int packet_loss_perc
+    int packet_loss_perc,
+    int voip_mode
 ) {
     if (!engine || !engine->core) return;
     if (packet_loss_perc < 0) packet_loss_perc = 0;
@@ -1568,11 +1625,11 @@ void zphone_engine_set_opus_params_ex(
     if (dur10 < 1) dur10 = 10;
     if (dur10 > 104) dur10 = 104;
 
-    char fmtp[384];
+    char fmtp[448];
     int n = snprintf(
         fmtp, sizeof(fmtp),
-        "useinbandfec=%d;usedtx=%d;packetlosspercentage=%d",
-        use_fec ? 1 : 0, use_dtx ? 1 : 0, packet_loss_perc
+        "useinbandfec=%d;usedtx=%d;packetlosspercentage=%d;opus_voip=%d",
+        use_fec ? 1 : 0, use_dtx ? 1 : 0, packet_loss_perc, voip_mode ? 1 : 0
     );
     if (bitrate_kbps > 0 && n > 0 && (size_t)n < sizeof(fmtp)) {
         n += snprintf(fmtp + n, sizeof(fmtp) - (size_t)n, ";maxaveragebitrate=%d", bitrate_kbps * 1000);
@@ -1605,22 +1662,63 @@ void zphone_engine_set_opus_params_ex(
     bctbx_list_free_with_data(pts, (bctbx_list_free_func)linphone_payload_type_unref);
 }
 
+void zphone_engine_set_opus_params_ex(
+    ZPhoneEngine *engine,
+    int max_rate_hz,
+    int use_fec,
+    int use_dtx,
+    int use_dred,
+    int dred_duration_ms,
+    int bitrate_kbps,
+    int packet_loss_perc
+) {
+    zphone_engine_set_opus_params_v2(
+        engine, max_rate_hz, use_fec, use_dtx, use_dred, dred_duration_ms, bitrate_kbps, packet_loss_perc, 1
+    );
+}
+
 void zphone_engine_set_opus_params(ZPhoneEngine *engine, int max_rate_hz, int use_fec, int use_dtx) {
-    zphone_engine_set_opus_params_ex(engine, max_rate_hz, use_fec, use_dtx, 0, 100, 0, 10);
+    zphone_engine_set_opus_params_v2(engine, max_rate_hz, use_fec, use_dtx, 0, 100, 0, 10, 1);
 }
 
 int zphone_engine_has_opus_dred(void) {
 #ifdef ZPHONE_OPUS_DRED
     return 1;
 #elif defined(_WIN32)
-    HMODULE h = GetModuleHandleA("mediastreamer.dll");
-    if (!h) h = GetModuleHandleA("mediastreamer2.dll");
-    if (!h) h = GetModuleHandleA("opus.dll");
-    if (h && GetProcAddress(h, "opus_dred_parse") != NULL) return 1;
+    static const char *const kMods[] = {
+        "mediastreamer.dll", "mediastreamer2.dll", "opus.dll", "libopus.dll"
+    };
+    for (size_t i = 0; i < sizeof(kMods) / sizeof(kMods[0]); i++) {
+        HMODULE h = GetModuleHandleA(kMods[i]);
+        if (h && GetProcAddress(h, "opus_dred_parse") != NULL) return 1;
+    }
     return 0;
 #else
     return 0;
 #endif
+}
+
+float zphone_engine_get_call_sender_loss_rate(ZPhoneEngine *engine, int call_id) {
+    if (!engine || !engine->core) return -1.0f;
+    CallSlot *slot = find_call_slot_by_id(engine, call_id);
+    if (!slot || !slot->call) return -1.0f;
+    LinphoneCallStats *astats = linphone_call_get_audio_stats(slot->call);
+    if (!astats) return -1.0f;
+    float loss = linphone_call_stats_get_sender_loss_rate(astats);
+    linphone_call_stats_unref(astats);
+    return loss;
+}
+
+char *zphone_engine_get_call_record_path(ZPhoneEngine *engine, int call_id) {
+    StrBuf sb = {0};
+    if (engine && engine->core) {
+        CallSlot *slot = find_call_slot_by_id(engine, call_id);
+        if (slot && slot->record_path[0]) {
+            sb_append(&sb, slot->record_path);
+        }
+    }
+    if (!sb.data) sb_append(&sb, "");
+    return sb.data;
 }
 
 int zphone_engine_is_call_using_opus(ZPhoneEngine *engine, int call_id) {

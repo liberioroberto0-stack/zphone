@@ -260,10 +260,10 @@ class NativeEngine:
         if not self._handle:
             raise RuntimeError("Failed to initialize liblinphone core")
 
-        # Reusable RGB24 frame buffers (up to 1080p)
+        # Reusable RGB24 frame buffers (up to 1080p for both remote and webcam preview)
         self._frame_bufs = {
             VIDEO_REMOTE: ctypes.create_string_buffer(1920 * 1080 * 3),
-            VIDEO_PREVIEW: ctypes.create_string_buffer(1280 * 720 * 3),
+            VIDEO_PREVIEW: ctypes.create_string_buffer(1920 * 1080 * 3),
         }
         self._frame_seqs = {
             VIDEO_REMOTE: ctypes.c_uint64(0),
@@ -404,12 +404,30 @@ class NativeEngine:
                 ctypes.c_int,
                 ctypes.c_int,
             ]
+        if hasattr(L, "zphone_engine_set_opus_params_v2"):
+            L.zphone_engine_set_opus_params_v2.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+            ]
         if hasattr(L, "zphone_engine_has_opus_dred"):
             L.zphone_engine_has_opus_dred.argtypes = []
             L.zphone_engine_has_opus_dred.restype = ctypes.c_int
         if hasattr(L, "zphone_engine_is_call_using_opus"):
             L.zphone_engine_is_call_using_opus.argtypes = [ctypes.c_void_p, ctypes.c_int]
             L.zphone_engine_is_call_using_opus.restype = ctypes.c_int
+        if hasattr(L, "zphone_engine_get_call_sender_loss_rate"):
+            L.zphone_engine_get_call_sender_loss_rate.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            L.zphone_engine_get_call_sender_loss_rate.restype = ctypes.c_float
+        if hasattr(L, "zphone_engine_get_call_record_path"):
+            L.zphone_engine_get_call_record_path.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            L.zphone_engine_get_call_record_path.restype = ctypes.c_void_p
         if hasattr(L, "zphone_engine_get_call_codecs_json"):
             L.zphone_engine_get_call_codecs_json.argtypes = [ctypes.c_void_p, ctypes.c_int]
             L.zphone_engine_get_call_codecs_json.restype = ctypes.c_void_p
@@ -672,8 +690,21 @@ class NativeEngine:
         dred_duration_ms: int = 100,
         bitrate_kbps: int = 0,
         packet_loss_perc: int = 10,
+        voip_mode: bool = True,
     ) -> None:
-        if hasattr(self.lib, "zphone_engine_set_opus_params_ex"):
+        if hasattr(self.lib, "zphone_engine_set_opus_params_v2"):
+            self.lib.zphone_engine_set_opus_params_v2(
+                self._handle,
+                int(max_rate_hz),
+                1 if use_fec else 0,
+                1 if use_dtx else 0,
+                1 if use_dred else 0,
+                int(dred_duration_ms),
+                int(bitrate_kbps),
+                int(packet_loss_perc),
+                1 if voip_mode else 0,
+            )
+        elif hasattr(self.lib, "zphone_engine_set_opus_params_ex"):
             self.lib.zphone_engine_set_opus_params_ex(
                 self._handle,
                 int(max_rate_hz),
@@ -698,6 +729,23 @@ class NativeEngine:
         if hasattr(self.lib, "zphone_engine_is_call_using_opus"):
             return bool(self.lib.zphone_engine_is_call_using_opus(self._handle, int(call_id)))
         return False
+
+    def get_call_sender_loss_rate(self, call_id: int) -> float:
+        if hasattr(self.lib, "zphone_engine_get_call_sender_loss_rate"):
+            return float(self.lib.zphone_engine_get_call_sender_loss_rate(self._handle, int(call_id)))
+        return -1.0
+
+    def get_call_record_path(self, call_id: int) -> str:
+        if not hasattr(self.lib, "zphone_engine_get_call_record_path"):
+            return ""
+        ptr = self.lib.zphone_engine_get_call_record_path(self._handle, int(call_id))
+        if not ptr:
+            return ""
+        try:
+            raw = ctypes.cast(ptr, ctypes.c_char_p).value
+            return _s(raw)
+        finally:
+            self.lib.zphone_engine_free_string(ptr)
 
     def get_call_codecs(self, call_id: int) -> Dict[str, Any]:
         if not hasattr(self.lib, "zphone_engine_get_call_codecs_json"):
@@ -1059,6 +1107,12 @@ class DemoEngine:
     def is_call_using_opus(self, call_id: int) -> bool:
         return any(c.mime.lower() == "opus" and c.enabled for c in self._demo_codecs)
 
+    def get_call_sender_loss_rate(self, call_id: int) -> float:
+        return 0.0
+
+    def get_call_record_path(self, call_id: int) -> str:
+        return ""
+
     def get_call_codecs(self, call_id: int) -> Dict[str, Any]:
         ac = next((c for c in self._demo_codecs if not c.is_video and c.enabled), None)
         return {
@@ -1116,8 +1170,13 @@ class PhoneController:
         i18n.set_language(self.storage.get_setting("app_language", "ru"))
         self.remaining_call_limit_sec: Optional[int] = None
         self._limited_call_id: Optional[int] = None
+        self._call_limit_deadlines: Dict[int, float] = {}
         self._limit_timer_id: Optional[int] = None
         self.data_dir = storage.db_path.parent
+        self._live_rtcp_file = self.data_dir / "zphone_live_rtcp.txt"
+        self._last_live_rtcp: Tuple[int, int] = (-1, -1)
+        os.environ["ZPHONE_LIVE_RTCP_FILE"] = str(self._live_rtcp_file)
+        self._write_live_rtcp(-1, -1, force=True)
         self.recordings_dir = Path(
             self.storage.get_setting("recordings_dir", str(self.data_dir / "recordings"))
         )
@@ -1193,9 +1252,8 @@ class PhoneController:
         ice = self.storage.get_setting("global_ice", "1") == "1"
         self.engine.set_nat_policy(stun, ice)
 
-        ring = self.storage.get_setting("ringtone_path", "")
-        if ring:
-            self.engine.set_ringtone(ring)
+        # Disable liblinphone's built-in ringtone on Desktop because UI SoundAlertPlayer/WindowsSoundAlerts plays it
+        self.engine.set_ringtone("")
 
         self.engine.start()
         self.sync_all_accounts()
@@ -1211,7 +1269,21 @@ class PhoneController:
         self.engine.iterate()
         return True
 
+    def _write_live_rtcp(self, loss: int, dred_dur10: int, force: bool = False) -> None:
+        val = (int(loss), int(dred_dur10))
+        if not force and val == self._last_live_rtcp:
+            return
+        self._last_live_rtcp = val
+        try:
+            tmp = self._live_rtcp_file.with_suffix(".tmp")
+            tmp.write_text(f"{val[0]} {val[1]}\n", encoding="ascii")
+            os.replace(tmp, self._live_rtcp_file)
+        except OSError:
+            pass
+
     def stop(self) -> None:
+        self._stop_opus_limit_timer(emit_change=False)
+        self._write_live_rtcp(-1, -1, force=True)
         if self._iterate_source_id is not None:
             _cancel_timer(self._iterate_source_id)
             self._iterate_source_id = None
@@ -1283,21 +1355,20 @@ class PhoneController:
         ring_dev = self.storage.get_setting("audio_ringer_id", "")
         vid_dev = self.storage.get_setting("video_device", "")
 
-        # Auto-select preferred driver (ALSA: default on Linux, WASAPI on Windows) when not set yet
-        if not in_dev or not out_dev or not ring_dev:
-            devs = self.engine.get_audio_devices()
-            if not in_dev:
-                best = self.pick_default_audio_device(devs, is_capture=True)
-                if best:
-                    in_dev = best.id
-            if not out_dev:
-                best = self.pick_default_audio_device(devs, is_capture=False)
-                if best:
-                    out_dev = best.id
-            if not ring_dev:
-                best = self.pick_default_audio_device(devs, is_capture=False)
-                if best:
-                    ring_dev = best.id
+        devs = self.engine.get_audio_devices()
+        cap_ids = {d.id for d in devs if d.can_capture}
+        play_ids = {d.id for d in devs if d.can_play}
+
+        # Auto-select preferred driver (ALSA: default on Linux, WASAPI on Windows) when unset or unplugged
+        if not in_dev or (cap_ids and in_dev not in cap_ids):
+            best = self.pick_default_audio_device(devs, is_capture=True)
+            in_dev = best.id if best else ""
+        if not out_dev or (play_ids and out_dev not in play_ids):
+            best = self.pick_default_audio_device(devs, is_capture=False)
+            out_dev = best.id if best else ""
+        if not ring_dev or (play_ids and ring_dev not in play_ids):
+            best = self.pick_default_audio_device(devs, is_capture=False)
+            ring_dev = best.id if best else ""
 
         if in_dev:
             self.engine.set_audio_input(in_dev)
@@ -1437,20 +1508,29 @@ class PhoneController:
         else:
             os.environ.pop("MS2_OPUS_COMPLEXITY", None)
 
+        cur_lv, cur_ld = self._last_live_rtcp
+        self._write_live_rtcp(cur_lv if a_loss else -1, cur_ld if (dred and dyn_d) else -1)
+
         self.engine.set_opus_params(
             bw, use_fec, use_dtx,
             use_dred=dred,
             dred_duration_ms=dred_ms,
             bitrate_kbps=br,
             packet_loss_perc=loss,
+            voip_mode=voip,
         )
 
     def apply_saved_opus_params(self) -> None:
         s = self.get_opus_settings()
-        if 0 <= s["complexity"] <= 10:
+        if 1 <= s["complexity"] <= 10:
             os.environ["MS2_OPUS_COMPLEXITY"] = str(s["complexity"])
         else:
             os.environ.pop("MS2_OPUS_COMPLEXITY", None)
+        cur_lv, cur_ld = self._last_live_rtcp
+        self._write_live_rtcp(
+            cur_lv if s["auto_loss"] else -1,
+            cur_ld if (s["dred"] and s["dynamic_dred"]) else -1,
+        )
         self.engine.set_opus_params(
             s["bandwidth"],
             s["fec"],
@@ -1459,6 +1539,7 @@ class PhoneController:
             dred_duration_ms=s["dred_duration_ms"],
             bitrate_kbps=s["bitrate_kbps"],
             packet_loss_perc=s["packet_loss_perc"],
+            voip_mode=s["voip_mode"],
         )
 
     # License / 45s Opus Call Limit
@@ -1477,10 +1558,31 @@ class PhoneController:
         ok = lic.activate(self.storage, key)
         if ok:
             self._stop_opus_limit_timer()
-            self.emit("calls_changed")
         return ok
 
+    def get_call_remaining_limit(self, call_id: Optional[int]) -> Optional[int]:
+        if call_id is None:
+            return None
+        dl = self._call_limit_deadlines.get(call_id)
+        if dl is None:
+            return None
+        return max(0, int(dl - time.time() + 0.999))
+
+    def _sync_selected_remaining_limit(self) -> None:
+        if self.selected_call_id in self._call_limit_deadlines:
+            self._limited_call_id = self.selected_call_id
+            self.remaining_call_limit_sec = self.get_call_remaining_limit(self.selected_call_id)
+        elif self._call_limit_deadlines:
+            first_cid = next(iter(self._call_limit_deadlines.keys()))
+            self._limited_call_id = first_cid
+            self.remaining_call_limit_sec = self.get_call_remaining_limit(first_cid)
+        else:
+            self._limited_call_id = None
+            self.remaining_call_limit_sec = None
+
     def _start_opus_limit_timer_if_needed(self, call_id: int) -> None:
+        if call_id in self._call_limit_deadlines:
+            return
         if not self.has_opus_dred() or not self.get_opus_settings()["dred"]:
             return
         from . import license as lic
@@ -1489,46 +1591,54 @@ class PhoneController:
         check_fn = getattr(self.engine, "is_call_using_opus", None)
         if not check_fn or not check_fn(call_id):
             return
-        if getattr(self, "_limited_call_id", None) == call_id and getattr(self, "_limit_timer_id", None) is not None:
-            return
 
-        self._stop_opus_limit_timer()
         limit_sec = lic.get_call_limit_seconds()
-        self._limited_call_id = call_id
-        self._limit_deadline = time.time() + limit_sec
-        self.remaining_call_limit_sec: Optional[int] = limit_sec
+        self._call_limit_deadlines[call_id] = time.time() + limit_sec
+        self._sync_selected_remaining_limit()
 
-        def _tick() -> bool:
-            if (
-                lic.is_unlocked(self.storage)
-                or not self.get_opus_settings()["dred"]
-                or self._limited_call_id != call_id
-                or call_id not in self.active_calls
-            ):
-                self._stop_opus_limit_timer()
-                return False
-            rem = int(self._limit_deadline - time.time() + 0.999)
-            if rem <= 0:
-                self._stop_opus_limit_timer()
-                c = self.active_calls.get(call_id)
-                if c:
-                    c.last_message = f"Лимит Opus DRED ({limit_sec} сек) — активируйте ZPhone"
-                self.hangup_call(call_id)
-                return False
-            self.remaining_call_limit_sec = rem
-            self.emit("calls_changed")
-            return True
+        if self._limit_timer_id is None:
+            def _tick() -> bool:
+                if lic.is_unlocked(self.storage):
+                    self._stop_opus_limit_timer()
+                    return False
+                now = time.time()
+                expired: List[int] = []
+                for cid in list(self._call_limit_deadlines.keys()):
+                    if cid not in self.active_calls:
+                        self._call_limit_deadlines.pop(cid, None)
+                        continue
+                    if self._call_limit_deadlines[cid] <= now:
+                        expired.append(cid)
+                for cid in expired:
+                    self._call_limit_deadlines.pop(cid, None)
+                    c = self.active_calls.get(cid)
+                    if c:
+                        c.last_message = f"Лимит Opus DRED ({limit_sec} сек) — активируйте ZPhone"
+                    self.emit("call_limit_reached", cid, limit_sec)
+                    self.hangup_call(cid)
+                if not self._call_limit_deadlines:
+                    self._stop_opus_limit_timer()
+                    return False
+                self._sync_selected_remaining_limit()
+                self.emit("calls_changed")
+                return True
 
-        self._limit_timer_id = _schedule_repeat(500, _tick)
+            self._limit_timer_id = _schedule_repeat(500, _tick)
         self.emit("calls_changed")
 
-    def _stop_opus_limit_timer(self) -> None:
-        tid = getattr(self, "_limit_timer_id", None)
-        if tid is not None:
-            _cancel_timer(tid)
-            self._limit_timer_id = None
-        self._limited_call_id = None
-        self.remaining_call_limit_sec = None
+    def _stop_opus_limit_timer(self, call_id: Optional[int] = None, emit_change: bool = True) -> None:
+        if call_id is not None:
+            self._call_limit_deadlines.pop(call_id, None)
+        else:
+            self._call_limit_deadlines.clear()
+        if not self._call_limit_deadlines:
+            tid = getattr(self, "_limit_timer_id", None)
+            if tid is not None:
+                _cancel_timer(tid)
+                self._limit_timer_id = None
+        self._sync_selected_remaining_limit()
+        if emit_change:
+            self.emit("calls_changed")
 
     # Call actions
     def make_call(self, target: str, with_video: bool = False, account_id: Optional[int] = None) -> int:
@@ -1543,6 +1653,12 @@ class PhoneController:
             return -1
         acc_id = acc.id if acc else 0
         enc = acc.encryption if acc else int(self.storage.get_setting("default_encryption", str(ENC_ZRTP)))
+        mandatory = (
+            bool(acc.mandatory_encryption)
+            if acc is not None
+            else (self.storage.get_setting("mandatory_encryption", "0") == "1")
+        )
+        self.engine.set_media_encryption(enc, mandatory)
         cid = self.engine.call(acc_id, norm, with_video, enc)
         if cid > 0:
             self.selected_call_id = cid
@@ -1612,11 +1728,18 @@ class PhoneController:
             self.engine.stop_recording(call_id)
             call.is_recording = False
         else:
-            ts = time.strftime("%Y%m%d_%H%M%S")
-            safe_peer = "".join(c if c.isalnum() else "_" for c in call.remote_name)[:24]
-            rec_path = str(self.recordings_dir / f"call_{ts}_{safe_peer}.mkv")
-            call.recording_path = rec_path
-            self.engine.start_recording(call_id, rec_path)
+            self.recordings_dir.mkdir(parents=True, exist_ok=True)
+            get_rec_fn = getattr(self.engine, "get_call_record_path", None)
+            existing_path = get_rec_fn(call_id) if get_rec_fn else ""
+            if existing_path:
+                call.recording_path = existing_path
+                self.engine.start_recording(call_id, "")
+            else:
+                ts = time.strftime("%Y%m%d_%H%M%S")
+                safe_peer = "".join(c if c.isalnum() else "_" for c in call.remote_name)[:24]
+                rec_path = str(self.recordings_dir / f"call_{ts}_{safe_peer}.mkv")
+                call.recording_path = rec_path
+                self.engine.start_recording(call_id, rec_path)
             call.is_recording = True
         self.emit("calls_changed")
         return call.is_recording
@@ -1708,8 +1831,9 @@ class PhoneController:
 
             if state in ("connected", "streams_running"):
                 self._start_opus_limit_timer_if_needed(call_id)
-            elif state in ("end", "error", "released") and self._limited_call_id == call_id:
-                self._stop_opus_limit_timer()
+            elif state in ("end", "error", "released"):
+                if call_id in self._call_limit_deadlines:
+                    self._stop_opus_limit_timer(call_id=call_id, emit_change=False)
 
             if state == "incoming":
                 self.emit("incoming_call", call)
@@ -1740,7 +1864,7 @@ class PhoneController:
                     has_video=call.has_video or call.remote_video,
                     encryption=call.encryption_mode,
                     zrtp_verified=call.sas_verified,
-                    recording_path=call.recording_path if call.is_recording else "",
+                    recording_path=call.recording_path,
                 )
                 self.storage.add_call_record(rec)
                 self.emit("history_changed")
@@ -1749,6 +1873,9 @@ class PhoneController:
                 self.active_calls.pop(call_id, None)
                 if self.selected_call_id == call_id:
                     self.selected_call_id = next(iter(self.active_calls.keys()), None)
+                self._sync_selected_remaining_limit()
+                if not self.active_calls:
+                    self._write_live_rtcp(-1, -1)
 
         self.emit("calls_changed")
 
@@ -1812,7 +1939,7 @@ class PhoneController:
         self._refresh_call_codecs(call)
         call.duration_sec = duration_sec
         call.rtt_ms = rtt_ms
-        call.loss_rate = loss_rate
+        call.loss_rate = max(0.0, float(loss_rate))
         call.jitter_ms = jitter_ms
         call.down_kbps = down_kbps
         call.up_kbps = up_kbps
@@ -1820,27 +1947,27 @@ class PhoneController:
             call.cipher_algo = cipher_algo
         if key_agreement:
             call.key_agreement = key_agreement
-        # Live RTCP-based dynamic adjustment for Opus packet loss % and DRED duration
+        # Thread-safe live RTCP-based dynamic adjustment via atomic file (no setenv race)
         opus_s = self.get_opus_settings()
-        if opus_s["auto_loss"]:
-            lv = max(0, min(100, int(loss_rate) + (3 if loss_rate > 0.5 else 0)))
-            os.environ["ZPHONE_LIVE_OPUS_LOSS"] = str(lv)
-        else:
-            os.environ.pop("ZPHONE_LIVE_OPUS_LOSS", None)
-        if opus_s["dred"] and opus_s["dynamic_dred"]:
-            if loss_rate < 1.0:
-                ld = 10
-            elif loss_rate < 5.0:
-                ld = 20
-            elif loss_rate < 15.0:
-                ld = 40
-            elif loss_rate < 30.0:
-                ld = 60
+        tx_fn = getattr(self.engine, "get_call_sender_loss_rate", None)
+        tx_loss = float(tx_fn(call_id)) if tx_fn else -1.0
+        new_lv = -1
+        new_ld = -1
+        if opus_s["auto_loss"] and tx_loss >= 0.0:
+            new_lv = max(0, min(100, int(tx_loss) + (3 if tx_loss > 0.5 else 0)))
+        if opus_s["dred"] and opus_s["dynamic_dred"] and tx_loss >= 0.0:
+            if tx_loss < 1.0:
+                new_ld = 10
+            elif tx_loss < 5.0:
+                new_ld = 20
+            elif tx_loss < 15.0:
+                new_ld = 40
+            elif tx_loss < 30.0:
+                new_ld = 60
             else:
-                ld = 100
-            os.environ["ZPHONE_LIVE_DRED_DUR"] = str(ld)
-        else:
-            os.environ.pop("ZPHONE_LIVE_DRED_DUR", None)
+                new_ld = 100
+        if tx_loss >= 0.0 or (not opus_s["auto_loss"] and not (opus_s["dred"] and opus_s["dynamic_dred"])):
+            self._write_live_rtcp(new_lv, new_ld)
         self.emit("call_stats_updated", call)
 
     def _handle_message_received(

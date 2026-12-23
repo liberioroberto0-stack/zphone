@@ -125,6 +125,16 @@ chmod 0644 "$STAGE/usr/share/doc/zphone/copyright"
 # Calculate Installed-Size (in KiB)
 INSTALLED_SIZE="$(du -sk "$STAGE/usr" | awk '{print $1}')"
 
+if [ -n "$CUSTOM_SDK_LIB" ]; then
+    LINPHONE_DEPS=""
+else
+    LINPHONE_DEPS=" liblinphone11t64 (>= 5.2.0),
+ libmediastreamer13t64 (>= 1:5.2.0),
+ libortp16 (>= 1:5.2.0),
+ libbctoolbox1t64 (>= 5.2.0),
+ libbzrtp1 (>= 5.2.0),"
+fi
+
 # DEBIAN/control
 cat > "$STAGE/DEBIAN/control" <<EOF
 Package: $PKG_NAME
@@ -137,17 +147,14 @@ Maintainer: ZPhone <zphone@local>
 Depends: python3 (>= 3.10),
  python3-gi,
  python3-gi-cairo,
+ python3-cryptography | openssl,
  gir1.2-gtk-4.0,
  gir1.2-adw-1,
  gir1.2-gstreamer-1.0,
  gstreamer1.0-plugins-base,
  gstreamer1.0-plugins-good,
- liblinphone11t64 (>= 5.2.0),
- libmediastreamer13t64 (>= 1:5.2.0),
- libortp16 (>= 1:5.2.0),
- libbctoolbox1t64 (>= 5.2.0),
- libbzrtp1 (>= 5.2.0),
- libc6 (>= 2.34)
+${LINPHONE_DEPS:+$LINPHONE_DEPS
+} libc6 (>= 2.34)
 Recommends: gstreamer1.0-pipewire | gstreamer1.0-pulseaudio,
  gstreamer1.0-libav
 Suggests: gnome-shell-extension-appindicator

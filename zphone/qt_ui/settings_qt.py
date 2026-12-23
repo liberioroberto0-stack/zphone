@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Callable, List, Optional
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
@@ -179,6 +181,7 @@ class AccountEditorDialog(QDialog):
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        translate_qt_tree(self)
 
     def _on_accept(self) -> None:
         if not self.user_edit.text().strip() or not self.dom_edit.text().strip():
@@ -238,6 +241,7 @@ class ContactEditorDialog(QDialog):
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        translate_qt_tree(self)
 
     def _on_accept(self) -> None:
         if not self.name_edit.text().strip() or not self.uri_edit.text().strip():
@@ -254,6 +258,12 @@ class ContactEditorDialog(QDialog):
 class SettingsDialogQt(QDialog):
     """Qt 6 Settings dialog: SIP Accounts, Audio/Video Devices + Camera Test, Codecs, Security & General."""
 
+    _sig_update_checked = Signal(object)
+    _sig_dl_progress = Signal(int, int)
+    _sig_dl_error = Signal(str)
+    _sig_install_stage = Signal()
+    _sig_install_done = Signal(bool, str, bool)
+
     def __init__(
         self,
         parent: QWidget,
@@ -267,10 +277,17 @@ class SettingsDialogQt(QDialog):
         self.setWindowTitle("Настройки ZPhone")
         self.resize(620, 560)
 
+        self._sig_update_checked.connect(self._on_update_checked_ui)
+        self._sig_dl_progress.connect(self._on_dl_progress_ui)
+        self._sig_dl_error.connect(self._on_dl_error_ui)
+        self._sig_install_stage.connect(self._on_install_stage_ui)
+        self._sig_install_done.connect(self._on_install_done_ui)
+
         self._preview_timer = QTimer(self)
         self._preview_timer.setInterval(40)
         self._preview_timer.timeout.connect(self._poll_preview)
         self._preview_active = False
+        self._closed = False
 
         layout = QVBoxLayout(self)
         tabs = QTabWidget()
@@ -291,15 +308,19 @@ class SettingsDialogQt(QDialog):
         layout.addLayout(btn_row)
         translate_qt_tree(self)
 
-    def closeEvent(self, event) -> None:
+    def done(self, r: int) -> None:
+        self._closed = True
         self._stop_preview()
         self.on_updated()
-        super().closeEvent(event)
+        super().done(r)
 
-    def accept(self) -> None:
-        self._stop_preview()
-        self.on_updated()
-        super().accept()
+    def _safe_emit(self, sig, *args) -> None:
+        if self._closed:
+            return
+        try:
+            sig.emit(*args)
+        except RuntimeError:
+            pass
 
     # Tab 1: Accounts
     def _build_accounts_tab(self) -> QWidget:
@@ -386,6 +407,9 @@ class SettingsDialogQt(QDialog):
 
         self.in_combo = QComboBox()
         saved_in = self.controller.storage.get_setting("audio_input_id", "")
+        if not saved_in or not any(d.id == saved_in for d in self._cap):
+            best_in = self.controller.pick_default_audio_device(devs, is_capture=True)
+            saved_in = best_in.id if best_in else ""
         for i, d in enumerate(self._cap):
             self.in_combo.addItem(f"{d.name} ({d.driver})" if d.driver else d.name, d.id)
             if d.id == saved_in:
@@ -394,6 +418,9 @@ class SettingsDialogQt(QDialog):
 
         self.out_combo = QComboBox()
         saved_out = self.controller.storage.get_setting("audio_output_id", "")
+        if not saved_out or not any(d.id == saved_out for d in self._play):
+            best_out = self.controller.pick_default_audio_device(devs, is_capture=False)
+            saved_out = best_out.id if best_out else ""
         for i, d in enumerate(self._play):
             self.out_combo.addItem(f"{d.name} ({d.driver})" if d.driver else d.name, d.id)
             if d.id == saved_out:
@@ -402,6 +429,9 @@ class SettingsDialogQt(QDialog):
 
         self.ring_combo = QComboBox()
         saved_ring = self.controller.storage.get_setting("audio_ringer_id", "")
+        if not saved_ring or not any(d.id == saved_ring for d in self._play):
+            best_ring = self.controller.pick_default_audio_device(devs, is_capture=False)
+            saved_ring = best_ring.id if best_ring else ""
         for i, d in enumerate(self._play):
             self.ring_combo.addItem(f"{d.name} ({d.driver})" if d.driver else d.name, d.id)
             if d.id == saved_ring:
@@ -430,6 +460,7 @@ class SettingsDialogQt(QDialog):
         self.prev_label = QLabel()
         self.prev_label.setAlignment(Qt.AlignCenter)
         self.prev_label.setMinimumHeight(200)
+        self.prev_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.prev_label.setStyleSheet("background:#111318; border-radius:10px;")
         self.prev_label.setVisible(False)
         lay.addWidget(self.prev_label)
@@ -465,7 +496,7 @@ class SettingsDialogQt(QDialog):
             self._preview_active = True
             self.controller.engine.set_video_preview(True)
             self.prev_label.setVisible(True)
-            self.prev_btn.setText("Остановить предпросмотр камеры")
+            self.prev_btn.setText(tr("Остановить предпросмотр камеры"))
             self._preview_timer.start()
         else:
             self._stop_preview()
@@ -478,7 +509,7 @@ class SettingsDialogQt(QDialog):
         self.controller.engine.set_video_preview(False)
         self.prev_label.setVisible(False)
         self.prev_btn.setChecked(False)
-        self.prev_btn.setText("Включить предпросмотр камеры")
+        self.prev_btn.setText(tr("Включить предпросмотр камеры"))
 
     def _poll_preview(self) -> None:
         frame = self.controller.engine.poll_video_frame(VIDEO_PREVIEW)
@@ -646,8 +677,8 @@ class SettingsDialogQt(QDialog):
             from .. import license as lic
             QMessageBox.information(
                 self,
-                "Премиум-функция Opus DRED",
-                (
+                tr("Премиум-функция Opus DRED"),
+                tr(
                     f"DRED (libopus 1.6.1) — премиум-функция.\n\n"
                     f"Без ключа активации звонки через Opus с включённым DRED ограничены {lic.get_call_limit_seconds()} секундами.\n\n"
                     f"Обычный Opus (без DRED) и остальные кодеки работают без ограничений. "
@@ -725,12 +756,7 @@ class SettingsDialogQt(QDialog):
         self.rec_edit = QLineEdit(
             self.controller.storage.get_setting("recordings_dir", str(self.controller.recordings_dir))
         )
-        self.rec_edit.editingFinished.connect(
-            lambda: (
-                self.controller.storage.set_setting("recordings_dir", self.rec_edit.text().strip()),
-                self.controller.engine.set_recordings_dir(self.rec_edit.text().strip()),
-            )
-        )
+        self.rec_edit.editingFinished.connect(self._save_rec_dir)
 
         form.addRow("Язык интерфейса:", self.lang_cb)
         form.addRow("", self.lang_note_lbl)
@@ -784,9 +810,11 @@ class SettingsDialogQt(QDialog):
             lay.addWidget(QLabel("<b>Активация ZPhone</b>"))
             unlocked = self.controller.is_license_unlocked()
             dev_id = self.controller.get_device_id_formatted()
+            exp_lbl = lic.get_expiry_label(self.controller.storage)
+            exp_suffix = f" (до {exp_lbl})" if exp_lbl else ""
 
             self.lic_status_lbl = QLabel(
-                "Статус: Активировано (Opus DRED без ограничений)"
+                f"Статус: Активировано{exp_suffix} (Opus DRED без ограничений)"
                 if unlocked
                 else f"Статус: Ограничение {lic.get_call_limit_seconds()} сек при включённом Opus DRED (обычный Opus и другие кодеки без ограничений)"
             )
@@ -844,16 +872,36 @@ class SettingsDialogQt(QDialog):
         lay.addStretch()
         return w
 
+    def _save_rec_dir(self) -> None:
+        p = self.rec_edit.text().strip()
+        if not p:
+            self.rec_edit.setText(str(self.controller.recordings_dir))
+            return
+        try:
+            Path(p).mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        self.controller.recordings_dir = Path(p)
+        self.controller.storage.set_setting("recordings_dir", p)
+        self.controller.engine.set_recordings_dir(p)
+
     def _on_activate_license(self) -> None:
+        from .. import license as lic
         key = self.lic_key_edit.text().strip()
         if self.controller.activate_license(key):
-            self.lic_status_lbl.setText("Статус: Активировано (без ограничения длительности)")
+            exp_lbl = lic.get_expiry_label(self.controller.storage)
+            exp_suffix = f" (до {exp_lbl})" if exp_lbl else ""
+            self.lic_status_lbl.setText(tr(f"Статус: Активировано{exp_suffix} (Opus DRED без ограничений)"))
             self.lic_status_lbl.setStyleSheet("color: #33d17a; font-weight: 600;")
+            if hasattr(self, "opus_dred_cb"):
+                self.opus_dred_cb.setText(
+                    tr("DRED (usedred=1) • Премиум — глубокое восстановление потерь (активировано)")
+                )
             self.lic_key_edit.clear()
             self.lic_key_edit.setVisible(False)
             self.lic_act_btn.setVisible(False)
         else:
-            self.lic_status_lbl.setText("Неверный ключ активации для этого устройства")
+            self.lic_status_lbl.setText(tr("Неверный ключ активации для этого устройства"))
             self.lic_status_lbl.setStyleSheet("color: #e05252; font-weight: 600;")
 
     def _on_lang_changed(self) -> None:
@@ -868,39 +916,39 @@ class SettingsDialogQt(QDialog):
             self._pending_release = None
             self.upd_install_btn.setVisible(False)
             self.upd_progress.setVisible(False)
-            self.upd_status_lbl.setText("Проверка отключена")
+            self.upd_status_lbl.setText(tr("Проверка отключена"))
 
     def _on_check_updates(self) -> None:
         import threading
-        import webbrowser
 
         self.upd_btn.setEnabled(False)
         self.upd_install_btn.setVisible(False)
         self.upd_progress.setVisible(False)
         self._pending_release = None
-        self.upd_status_lbl.setText("Проверка...")
+        self.upd_status_lbl.setText(tr("Проверка..."))
 
         def _worker():
             from .. import license as lic
 
             lic.refresh_revocation_list(self.controller.storage)
             info = fetch_latest_release(__version__)
-
-            def _apply():
-                self.upd_status_lbl.setText(info.message)
-                self.upd_btn.setEnabled(self.upd_en_cb.isChecked())
-                if info.is_newer:
-                    if info.asset_url:
-                        self._pending_release = info
-                        self.upd_install_btn.setText(f"Обновить до {info.tag}")
-                        self.upd_install_btn.setEnabled(True)
-                        self.upd_install_btn.setVisible(True)
-                    elif info.html_url:
-                        webbrowser.open(info.html_url)
-
-            QTimer.singleShot(0, _apply)
+            self._safe_emit(self._sig_update_checked, info)
 
         threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_update_checked_ui(self, info: ReleaseInfo) -> None:
+        import webbrowser
+
+        self.upd_status_lbl.setText(info.message)
+        self.upd_btn.setEnabled(self.upd_en_cb.isChecked())
+        if info.is_newer:
+            if info.asset_url:
+                self._pending_release = info
+                self.upd_install_btn.setText(tr(f"Обновить до {info.tag}"))
+                self.upd_install_btn.setEnabled(True)
+                self.upd_install_btn.setVisible(True)
+            elif info.html_url:
+                webbrowser.open(info.html_url)
 
     def _on_install_update(self) -> None:
         import threading
@@ -913,57 +961,61 @@ class SettingsDialogQt(QDialog):
         self.upd_install_btn.setEnabled(False)
         self.upd_progress.setValue(0)
         self.upd_progress.setVisible(True)
-        self.upd_status_lbl.setText(f"Скачивание {info.asset_name}...")
+        self.upd_status_lbl.setText(tr(f"Скачивание {info.asset_name}..."))
 
         def _on_progress(done: int, total: int) -> None:
-            def _ui():
-                if total > 0:
-                    pct = min(100, int(done * 100 / total))
-                    self.upd_progress.setValue(pct)
-                    mb_done = done / (1024 * 1024)
-                    mb_tot = total / (1024 * 1024)
-                    self.upd_status_lbl.setText(
-                        f"Скачивание: {pct}% ({mb_done:.1f} / {mb_tot:.1f} МБ)"
-                    )
-
-            QTimer.singleShot(0, _ui)
+            self._safe_emit(self._sig_dl_progress, done, total)
 
         def _worker():
             try:
                 path = download_release_asset(info, on_progress=_on_progress)
             except Exception as exc:
-                err_msg = f"Ошибка скачивания: {exc}"
-
-                def _fail():
-                    self.upd_status_lbl.setText(err_msg)
-                    self.upd_progress.setVisible(False)
-                    self.upd_btn.setEnabled(self.upd_en_cb.isChecked())
-                    self.upd_install_btn.setEnabled(True)
-
-                QTimer.singleShot(0, _fail)
+                self._safe_emit(self._sig_dl_error, tr(f"Ошибка скачивания: {exc}"))
                 return
 
-            QTimer.singleShot(
-                0,
-                lambda: (
-                    self.upd_progress.setValue(100),
-                    self.upd_status_lbl.setText("Запуск установки обновления..."),
-                ),
-            )
+            if self._closed:
+                return
+            self._safe_emit(self._sig_install_stage)
             ok, msg, should_exit = apply_downloaded_update(path)
-
-            def _done():
-                self.upd_status_lbl.setText(msg)
-                self.upd_progress.setVisible(False)
-                if ok and should_exit:
-                    QTimer.singleShot(500, QApplication.quit)
-                else:
-                    self.upd_btn.setEnabled(self.upd_en_cb.isChecked())
-                    self.upd_install_btn.setEnabled(True)
-
-            QTimer.singleShot(0, _done)
+            self._safe_emit(self._sig_install_done, ok, msg, should_exit)
 
         threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_dl_progress_ui(self, done: int, total: int) -> None:
+        if total > 0:
+            pct = min(100, int(done * 100 / total))
+            self.upd_progress.setValue(pct)
+            mb_done = done / (1024 * 1024)
+            mb_tot = total / (1024 * 1024)
+            self.upd_status_lbl.setText(
+                tr(f"Скачивание: {pct}% ({mb_done:.1f} / {mb_tot:.1f} МБ)")
+            )
+
+    def _on_dl_error_ui(self, err_msg: str) -> None:
+        self.upd_status_lbl.setText(err_msg)
+        self.upd_progress.setVisible(False)
+        self.upd_btn.setEnabled(self.upd_en_cb.isChecked())
+        self.upd_install_btn.setEnabled(True)
+
+    def _on_install_stage_ui(self) -> None:
+        self.upd_progress.setValue(100)
+        self.upd_status_lbl.setText(tr("Запуск установки обновления..."))
+
+    def _on_install_done_ui(self, ok: bool, msg: str, should_exit: bool) -> None:
+        self.upd_status_lbl.setText(msg)
+        self.upd_progress.setVisible(False)
+        if ok and should_exit:
+            parent_win = self.parent()
+            def _do_exit():
+                self.close()
+                if hasattr(parent_win, "quit_completely"):
+                    parent_win.quit_completely()
+                else:
+                    QApplication.quit()
+            QTimer.singleShot(500, _do_exit)
+        else:
+            self.upd_btn.setEnabled(self.upd_en_cb.isChecked())
+            self.upd_install_btn.setEnabled(True)
 
     def _save_sec(self) -> None:
         enc = int(self.def_enc.currentData())

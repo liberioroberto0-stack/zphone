@@ -28,11 +28,13 @@ class MainWindow(Adw.ApplicationWindow):
         controller: PhoneController,
         on_settings_applied: Callable[[], None],
         on_quit_requested: Callable[[], None],
+        is_tray_available: Optional[Callable[[], bool]] = None,
     ) -> None:
         super().__init__(application=app, title="ZPhone")
         self.controller = controller
         self.on_settings_applied = on_settings_applied
         self.on_quit_requested = on_quit_requested
+        self.is_tray_available = is_tray_available
         self._accounts_cache: List[SipAccount] = []
         self._updating_acc_combo = False
         self._incoming_call_id: Optional[int] = None
@@ -75,10 +77,10 @@ class MainWindow(Adw.ApplicationWindow):
             header.pack_end(demo_in_btn)
 
         menu_model = Gio.Menu()
-        menu_model.append("Настройки и SIP-аккаунты", "app.open-settings")
-        menu_model.append("Переподключить SIP", "app.refresh-sip")
-        menu_model.append("О программе", "app.open-about")
-        menu_model.append("Выход (полностью)", "app.quit")
+        menu_model.append(tr("Настройки и SIP-аккаунты"), "app.open-settings")
+        menu_model.append(tr("Переподключить SIP"), "app.refresh-sip")
+        menu_model.append(tr("О программе"), "app.open-about")
+        menu_model.append(tr("Выход (полностью)"), "app.quit")
 
         menu_btn = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu_model)
         menu_btn.set_tooltip_text("Меню")
@@ -257,7 +259,7 @@ class MainWindow(Adw.ApplicationWindow):
         try:
             self._accounts_cache = self.controller.get_accounts_with_status()
             if not self._accounts_cache:
-                self.account_dropdown.set_model(Gtk.StringList.new(["Нет SIP-аккаунта"]))
+                self.account_dropdown.set_model(Gtk.StringList.new([tr("Нет SIP-аккаунта")]))
                 self.account_dropdown.set_selected(0)
                 self._set_status_dot("none")
                 return
@@ -293,7 +295,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         if incoming is not None:
             self._incoming_call_id = incoming.call_id
-            kind = "Входящий видеозвонок" if incoming.remote_video else "Входящий аудиозвонок"
+            kind = tr("Входящий видеозвонок" if incoming.remote_video else "Входящий аудиозвонок")
             self.incoming_title.set_label(f"{kind}: {incoming.remote_name}")
             self.incoming_sub.set_label(incoming.remote_uri)
             self.incoming_revealer.set_reveal_child(True)
@@ -324,7 +326,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _on_close_request(self, _win) -> bool:
         minimize = self.controller.storage.get_setting("minimize_to_tray", "1") == "1"
-        if minimize:
+        tray_ok = self.is_tray_available() if self.is_tray_available is not None else True
+        if minimize and tray_ok:
             self.set_visible(False)
             return True  # Keep running in system tray
         self.on_quit_requested()

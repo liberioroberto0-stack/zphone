@@ -1,8 +1,11 @@
 package org.zphone.android.ui
 
 import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,6 +15,8 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.core.content.ContextCompat
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Contacts
@@ -65,6 +70,26 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        }
+
+        val sipManager = (application as ZPhoneApp).sipManager
+        sipManager.ensureStarted()
+
+        val isIncomingLaunch = sipManager.incomingCall.value != null ||
+            intent?.action == ZPhoneService.ACTION_ACCEPT_AUDIO ||
+            intent?.action == ZPhoneService.ACTION_ACCEPT_VIDEO
+
+        handleCallActionIntent(intent, sipManager)
+
         val perms = mutableListOf(
             Manifest.permission.RECORD_AUDIO,
             Manifest.permission.CAMERA
@@ -75,14 +100,42 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             perms.add(Manifest.permission.BLUETOOTH_CONNECT)
         }
-        permLauncher.launch(perms.toTypedArray())
-
-        val sipManager = (application as ZPhoneApp).sipManager
-        sipManager.ensureStarted()
+        val missing = perms.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty() && !isIncomingLaunch) {
+            permLauncher.launch(missing.toTypedArray())
+        } else {
+            ZPhoneService.start(this)
+        }
 
         setContent {
             MaterialTheme(colorScheme = ZPhoneDarkColors) {
                 ZPhoneRoot(sipManager)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val sipManager = (application as ZPhoneApp).sipManager
+        handleCallActionIntent(intent, sipManager)
+    }
+
+    private fun handleCallActionIntent(intent: Intent?, sipManager: SipCoreManager) {
+        when (intent?.action) {
+            ZPhoneService.ACTION_ACCEPT_AUDIO -> {
+                intent.action = null
+                sipManager.acceptIncoming(withVideo = false)
+            }
+            ZPhoneService.ACTION_ACCEPT_VIDEO -> {
+                intent.action = null
+                sipManager.acceptIncoming(withVideo = true)
+            }
+            ZPhoneService.ACTION_DECLINE -> {
+                intent.action = null
+                sipManager.declineIncoming()
             }
         }
     }
@@ -98,10 +151,22 @@ fun ZPhoneRoot(mgr: SipCoreManager) {
     val unread by mgr.unreadCount.collectAsState()
     val appLang by I18n.lang.collectAsState()
 
-    // Full-screen active call UI whenever a call is connected/outgoing
-    if (activeCall != null && incomingCall == null) {
+    // Full-screen active call UI whenever a call is active (overlay second incoming call if any)
+    if (activeCall != null && (incomingCall == null || incomingCall?.callId != activeCall?.callId)) {
         key(appLang) {
-            CallScreen(mgr = mgr, call = activeCall!!)
+            Box(modifier = Modifier.fillMaxSize()) {
+                CallScreen(mgr = mgr, call = activeCall!!)
+                if (incomingCall != null) {
+                    Box(modifier = Modifier.statusBarsPadding()) {
+                        IncomingCallBanner(
+                            call = incomingCall!!,
+                            onAcceptAudio = { mgr.acceptIncoming(false) },
+                            onAcceptVideo = { mgr.acceptIncoming(true) },
+                            onDecline = { mgr.declineIncoming() }
+                        )
+                    }
+                }
+            }
         }
         return
     }

@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
     QSystemTrayIcon,
     QTabWidget,
@@ -190,21 +191,22 @@ class ZPhoneQtWindow(QMainWindow):
         self._current_peer_uri: Optional[str] = None
         self._sound = WindowsSoundAlerts()
         self._force_quit = False
+        self._cleaned_up = False
 
-        # Tray icon
+        # Tray icon (keep strong reference to QMenu so Python GC does not destroy it)
         self.tray = QSystemTrayIcon(app_icon, self)
-        tray_menu = QMenu()
-        act_show = QAction("Показать / скрыть ZPhone", self)
+        self.tray_menu = QMenu(self)
+        act_show = QAction(tr("Показать / скрыть ZPhone"), self)
         act_show.triggered.connect(self.toggle_visible)
-        act_about = QAction("О программе", self)
+        act_about = QAction(tr("О программе"), self)
         act_about.triggered.connect(lambda: (self.showNormal(), self.activateWindow(), self.open_settings(initial_tab=4)))
-        act_quit = QAction("Выход", self)
+        act_quit = QAction(tr("Выход"), self)
         act_quit.triggered.connect(self.quit_completely)
-        tray_menu.addAction(act_show)
-        tray_menu.addAction(act_about)
-        tray_menu.addSeparator()
-        tray_menu.addAction(act_quit)
-        self.tray.setContextMenu(tray_menu)
+        self.tray_menu.addAction(act_show)
+        self.tray_menu.addAction(act_about)
+        self.tray_menu.addSeparator()
+        self.tray_menu.addAction(act_quit)
+        self.tray.setContextMenu(self.tray_menu)
         self.tray.activated.connect(self._on_tray_activated)
         self.tray.show()
 
@@ -292,6 +294,7 @@ class ZPhoneQtWindow(QMainWindow):
         self.controller.subscribe("message_received", self._on_message_received)
         self.controller.subscribe("messages_changed", self._on_messages_changed)
         self.controller.subscribe("history_changed", self._refresh_history)
+        self.controller.subscribe("call_limit_reached", self._on_call_limit_reached)
 
         self._refresh_accounts_header()
         self._refresh_quick_dial()
@@ -398,7 +401,7 @@ class ZPhoneQtWindow(QMainWindow):
 
     def _toggle_quick_dial(self, opened: bool) -> None:
         self.quick_panel.setVisible(opened)
-        self.quick_btn.setText("★ Быстрый набор ▸" if opened else "★ Быстрый набор ◂")
+        self.quick_btn.setText(tr("★ Быстрый набор ▸" if opened else "★ Быстрый набор ◂"))
 
     def _refresh_quick_dial(self) -> None:
         self.quick_list.clear()
@@ -468,6 +471,7 @@ class ZPhoneQtWindow(QMainWindow):
         self.remote_vid_lbl = QLabel("Аудиозвонок")
         self.remote_vid_lbl.setAlignment(Qt.AlignCenter)
         self.remote_vid_lbl.setMinimumHeight(240)
+        self.remote_vid_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.remote_vid_lbl.setStyleSheet("background: #101216; border-radius: 12px;")
         vid_row.addWidget(self.remote_vid_lbl, 1)
 
@@ -548,7 +552,7 @@ class ZPhoneQtWindow(QMainWindow):
         inc = next((c for c in self.controller.active_calls.values() if c.state == "incoming"), None)
         if inc:
             self._incoming_call_id = inc.call_id
-            kind = "Входящий видеозвонок" if inc.remote_video else "Входящий звонок"
+            kind = tr("Входящий видеозвонок" if inc.remote_video else "Входящий звонок")
             self.incoming_lbl.setText(f"{kind}: {inc.remote_name} ({inc.remote_uri})")
             self.incoming_frame.setVisible(True)
         else:
@@ -570,18 +574,18 @@ class ZPhoneQtWindow(QMainWindow):
             self._video_timer.stop()
             self._clock_timer.stop()
             self.remote_vid_lbl.setPixmap(QPixmap())
-            self.remote_vid_lbl.setText("Аудиозвонок")
+            self.remote_vid_lbl.setText(tr("Аудиозвонок"))
             self.local_pip_lbl.setVisible(False)
             self._update_tab_badges()
             return
 
-        st = STATE_RU.get(call.state, call.state)
+        st = tr(STATE_RU.get(call.state, call.state))
         if call.is_recording:
-            st += " • ● ЗАПИСЬ"
+            st += tr(" • ● ЗАПИСЬ")
         self.call_peer_lbl.setText(f"{call.remote_name}\n{st}")
-        rem = getattr(self.controller, "remaining_call_limit_sec", None)
+        rem = self.controller.get_call_remaining_limit(call.call_id)
         if rem is not None:
-            self.call_limit_lbl.setText(f"Лимит Opus DRED: осталось {rem} сек")
+            self.call_limit_lbl.setText(tr(f"Лимит Opus DRED: осталось {rem} сек"))
             self.call_limit_lbl.setVisible(True)
         else:
             self.call_limit_lbl.setVisible(False)
@@ -590,20 +594,20 @@ class ZPhoneQtWindow(QMainWindow):
             algo = " / ".join(x for x in (call.cipher_algo, call.key_agreement) if x)
             self.zrtp_frame.setObjectName("zrtpVerified" if call.sas_verified else "zrtpUnverified")
             self.zrtp_lbl.setText(
-                f"ZRTP подтверждён ({algo})" if call.sas_verified else f"ZRTP — сверьте SAS ({algo})"
+                tr(f"ZRTP подтверждён ({algo})" if call.sas_verified else f"ZRTP — сверьте SAS ({algo})")
             )
             self.zrtp_sas_lbl.setText(call.sas_token or "----")
             self.zrtp_sas_lbl.setVisible(bool(call.sas_token))
-            self.zrtp_btn.setText("Сбросить" if call.sas_verified else "Подтвердить SAS")
+            self.zrtp_btn.setText(tr("Сбросить" if call.sas_verified else "Подтвердить SAS"))
             self.zrtp_btn.setVisible(bool(call.sas_token))
         elif call.encrypted:
             self.zrtp_frame.setObjectName("zrtpVerified")
-            self.zrtp_lbl.setText(f"Шифрование: {call.encryption_mode}")
+            self.zrtp_lbl.setText(tr(f"Шифрование: {call.encryption_mode}"))
             self.zrtp_sas_lbl.setVisible(False)
             self.zrtp_btn.setVisible(False)
         else:
             self.zrtp_frame.setObjectName("zrtpNone")
-            self.zrtp_lbl.setText("Без шифрования (ожидание ZRTP/SRTP...)")
+            self.zrtp_lbl.setText(tr("Без шифрования (ожидание ZRTP/SRTP...)"))
             self.zrtp_sas_lbl.setVisible(False)
             self.zrtp_btn.setVisible(False)
         self.zrtp_frame.style().unpolish(self.zrtp_frame)
@@ -615,6 +619,9 @@ class ZPhoneQtWindow(QMainWindow):
         self.btn_rec.setChecked(call.is_recording)
         if not (call.has_video or call.remote_video):
             self.local_pip_lbl.setVisible(False)
+            if self.remote_vid_lbl.pixmap() is not None and not self.remote_vid_lbl.pixmap().isNull():
+                self.remote_vid_lbl.setPixmap(QPixmap())
+                self.remote_vid_lbl.setText(tr("Аудиозвонок"))
         self._refresh_call_qos()
         self._update_tab_badges()
 
@@ -627,7 +634,7 @@ class ZPhoneQtWindow(QMainWindow):
             dur = max(dur, int(time.time()) - call.connected_at)
         parts = [format_duration(dur)]
         if call.audio_codec:
-            parts.append(call.audio_codec)
+            parts.append(tr(call.audio_codec))
         if call.rtt_ms > 0:
             parts.append(f"RTT {call.rtt_ms:.0f}ms")
         if call.jitter_ms > 0:
@@ -695,7 +702,7 @@ class ZPhoneQtWindow(QMainWindow):
         if not call:
             return
         target, ok = QInputDialog.getText(
-            self, "Перевод звонка", "Введите SIP URI или номер для перевода:"
+            self, tr("Перевод звонка"), tr("Введите SIP URI или номер для перевода:")
         )
         if ok and target.strip():
             self.controller.blind_transfer(call.call_id, target.strip())
@@ -773,7 +780,7 @@ class ZPhoneQtWindow(QMainWindow):
         return w
 
     def _new_chat(self) -> None:
-        uri, ok = QInputDialog.getText(self, "Новый SIP-чат", "SIP-адрес или номер:")
+        uri, ok = QInputDialog.getText(self, tr("Новый SIP-чат"), tr("SIP-адрес или номер:"))
         if ok and uri.strip():
             self._open_chat(uri.strip())
 
@@ -800,7 +807,14 @@ class ZPhoneQtWindow(QMainWindow):
             self._update_tab_badges()
 
     def _on_messages_changed(self, peer_uri: str) -> None:
-        if self._current_peer_uri and peer_uri and peer_uri.lower() == self._current_peer_uri.lower():
+        if (
+            self._current_peer_uri
+            and peer_uri
+            and peer_uri.lower() == self._current_peer_uri.lower()
+            and self.isVisible()
+            and self.isActiveWindow()
+            and self.tabs.currentIndex() == 2
+        ):
             self.controller.storage.mark_conversation_read(self._current_peer_uri)
         self._refresh_conversations()
         self._refresh_chat_thread()
@@ -952,7 +966,7 @@ class ZPhoneQtWindow(QMainWindow):
             self._accounts_cache = self.controller.get_accounts_with_status()
             self.acc_combo.clear()
             if not self._accounts_cache:
-                self.acc_combo.addItem("Нет SIP-аккаунта")
+                self.acc_combo.addItem(tr("Нет SIP-аккаунта"))
                 self.status_dot.setStyleSheet("color: #77767b; font-size: 16px;")
                 return
             def_idx = 0
@@ -980,7 +994,22 @@ class ZPhoneQtWindow(QMainWindow):
         if cid > 0:
             self.tabs.setCurrentIndex(1)
         else:
-            QMessageBox.warning(self, "ZPhone", "Не удалось совершить звонок — проверьте SIP-аккаунт и адрес.")
+            QMessageBox.warning(
+                self, "ZPhone", tr("Не удалось совершить звонок — проверьте SIP-аккаунт и адрес.")
+            )
+
+    def _on_call_limit_reached(self, _call_id: int, limit_sec: int) -> None:
+        QTimer.singleShot(
+            0,
+            lambda: QMessageBox.information(
+                self,
+                tr("Лимит Opus DRED"),
+                tr(
+                    f"Звонок завершён: без ключа активации Opus DRED ограничен {limit_sec} сек.\n\n"
+                    f"Обычный Opus (без DRED) и другие кодеки работают без ограничений."
+                ),
+            ),
+        )
 
     def _accept_incoming(self, with_video: bool) -> None:
         if self._incoming_call_id is not None:
@@ -992,10 +1021,10 @@ class ZPhoneQtWindow(QMainWindow):
             self.controller.decline_call(self._incoming_call_id)
 
     def _on_incoming_call(self, call: ActiveCall) -> None:
-        self._sound.start_ringing()
         if self.controller.storage.get_setting("notifications_enabled", "1") == "1":
+            self._sound.start_ringing()
             self.tray.showMessage(
-                "Входящий видеозвонок" if call.remote_video else "Входящий звонок",
+                tr("Входящий видеозвонок" if call.remote_video else "Входящий звонок"),
                 f"{call.remote_name}\n{call.remote_uri}",
                 QSystemTrayIcon.Information,
                 6000,
@@ -1004,10 +1033,10 @@ class ZPhoneQtWindow(QMainWindow):
         self.activateWindow()
 
     def _on_message_received(self, msg: ChatMessage) -> None:
-        self._sound.play_message_chime()
         if self.controller.storage.get_setting("notifications_enabled", "1") == "1":
+            self._sound.play_message_chime()
             self.tray.showMessage(
-                f"SIP сообщение от {msg.peer_name}",
+                tr(f"SIP сообщение от {msg.peer_name}"),
                 msg.body[:160],
                 QSystemTrayIcon.Information,
                 5000,
@@ -1019,9 +1048,11 @@ class ZPhoneQtWindow(QMainWindow):
 
     def _update_tab_badges(self) -> None:
         nc = len(self.controller.active_calls)
-        self.tabs.setTabText(1, f"Звонок ({nc})" if nc else "Звонок")
+        call_lbl = tr("Звонок")
+        self.tabs.setTabText(1, f"{call_lbl} ({nc})" if nc else call_lbl)
         un = self.controller.storage.total_unread_messages()
-        self.tabs.setTabText(2, f"Чаты ({un})" if un else "Чаты")
+        chat_lbl = tr("Чаты")
+        self.tabs.setTabText(2, f"{chat_lbl} ({un})" if un else chat_lbl)
 
     def open_settings(self, initial_tab: int = 0) -> None:
         dlg = SettingsDialogQt(
@@ -1043,19 +1074,29 @@ class ZPhoneQtWindow(QMainWindow):
         if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
             self.toggle_visible()
 
+    def cleanup_before_quit(self) -> None:
+        if self._cleaned_up:
+            return
+        self._cleaned_up = True
+        self._video_timer.stop()
+        self._clock_timer.stop()
+        self._sound.stop_ringing()
+        self.tray.hide()
+        self.controller.stop()
+
     def closeEvent(self, event) -> None:
         minimize = self.controller.storage.get_setting("minimize_to_tray", "1") == "1"
         if minimize and not self._force_quit:
             self.hide()
             event.ignore()
             return
-        self._sound.stop_ringing()
-        self.tray.hide()
-        self.controller.stop()
+        self.cleanup_before_quit()
         event.accept()
+        QApplication.instance().quit()
 
     def quit_completely(self) -> None:
         self._force_quit = True
+        self.cleanup_before_quit()
         self.close()
         QApplication.instance().quit()
 
@@ -1089,6 +1130,9 @@ def main_qt(argv: Optional[List[str]] = None) -> int:
     def qt_cancel(handle):
         if isinstance(handle, QTimer):
             handle.stop()
+            if handle in active_timers:
+                active_timers.remove(handle)
+            handle.deleteLater()
 
     set_timer_backend(qt_once, qt_repeat, qt_cancel)
 
@@ -1107,9 +1151,11 @@ def main_qt(argv: Optional[List[str]] = None) -> int:
     controller.start()
 
     win = ZPhoneQtWindow(controller, app_icon)
+    app.aboutToQuit.connect(win.cleanup_before_quit)
     if not minimized:
         win.show()
 
     rc = app.exec()
+    win.cleanup_before_quit()
     storage.close()
     return rc

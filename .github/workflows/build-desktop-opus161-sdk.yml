@@ -175,7 +175,10 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist-sdk | Out-Null
-          tar.exe -a -cf dist-sdk/linphone-sdk-windows-x64-opus161.zip -C sdk-out include lib bin
+          $dirs = @("include", "lib", "bin")
+          if (Test-Path "sdk-out/share") { $dirs += "share" }
+          tar.exe -a -cf dist-sdk/linphone-sdk-windows-x64-opus161.zip -C sdk-out @dirs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Item dist-sdk/linphone-sdk-windows-x64-opus161.zip
 
       - name: Upload Windows SDK artifact

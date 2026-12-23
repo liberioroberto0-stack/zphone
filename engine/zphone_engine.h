@@ -209,8 +209,21 @@ ZPHONE_API void  zphone_engine_set_opus_params_ex(
     int bitrate_kbps,
     int packet_loss_perc
 );
+ZPHONE_API void  zphone_engine_set_opus_params_v2(
+    ZPhoneEngine *engine,
+    int max_rate_hz,
+    int use_fec,
+    int use_dtx,
+    int use_dred,
+    int dred_duration_ms,
+    int bitrate_kbps,
+    int packet_loss_perc,
+    int voip_mode
+);
 ZPHONE_API int   zphone_engine_has_opus_dred(void);
 ZPHONE_API int   zphone_engine_is_call_using_opus(ZPhoneEngine *engine, int call_id);
+ZPHONE_API float zphone_engine_get_call_sender_loss_rate(ZPhoneEngine *engine, int call_id);
+ZPHONE_API char *zphone_engine_get_call_record_path(ZPhoneEngine *engine, int call_id);
 ZPHONE_API char *zphone_engine_get_call_codecs_json(ZPhoneEngine *engine, int call_id);
 
 ZPHONE_API void  zphone_engine_free_string(char *str);

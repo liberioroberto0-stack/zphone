@@ -187,7 +187,14 @@ class ChatView(Gtk.Box):
         self.msg_entry.grab_focus()
 
     def _on_messages_changed(self, peer_uri: str) -> None:
-        if self.current_peer_uri and peer_uri and peer_uri.lower() == self.current_peer_uri.lower():
+        root = self.get_root()
+        is_viewing = (
+            self.get_mapped()
+            and root is not None
+            and root.get_visible()
+            and root.is_active()
+        )
+        if is_viewing and self.current_peer_uri and peer_uri and peer_uri.lower() == self.current_peer_uri.lower():
             self.controller.storage.mark_conversation_read(self.current_peer_uri)
         self.on_unread_changed()
         self.refresh_conversations()

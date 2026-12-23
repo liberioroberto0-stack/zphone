@@ -74,12 +74,13 @@ def patch_msopus_c(msopus_path: Path) -> None:
         print(f"[OK] {msopus_path} already patched")
         return
 
-    # 1. Add usedred, dred_duration, voip_mode & live RTCP poll state to OpusEncData
+    # 1. Add usedred, dred_duration, voip_mode & thread-safe live RTCP file state to OpusEncData
     txt = replace_once(
         txt,
         "\tint usedtx;\n\tbool_t ptime_set;\n",
         "\tint usedtx;\n\tint usedred;\n\tint dred_duration;\n\tint voip_mode;\n"
-        "\tunsigned int rtcp_poll_cnt;\n\tint last_live_loss;\n\tint last_live_dred;\n\tbool_t ptime_set;\n",
+        "\tunsigned int rtcp_poll_cnt;\n\tint last_live_loss;\n\tint last_live_dred;\n"
+        "\tchar live_rtcp_path[512];\n\tbool_t ptime_set;\n",
         "OpusEncData fields",
     )
 
@@ -93,12 +94,19 @@ def patch_msopus_c(msopus_path: Path) -> None:
         "ms_opus_enc_set_dred declaration",
     )
 
-    # 3. Initialize usedred, dred_duration & voip_mode in ms_opus_enc_init
+    # 3. Initialize usedred, dred_duration, voip_mode & snapshot ZPHONE_LIVE_RTCP_FILE once at init
     txt = replace_once(
         txt,
         "\td->usedtx = 0;\n",
         "\td->usedtx = 0;\n\td->usedred = 0;\n\td->dred_duration = 10;\n\td->voip_mode = 1;\n"
-        "\td->rtcp_poll_cnt = 0;\n\td->last_live_loss = -1;\n\td->last_live_dred = -1;\n",
+        "\td->rtcp_poll_cnt = 0;\n\td->last_live_loss = -1;\n\td->last_live_dred = -1;\n"
+        "\td->live_rtcp_path[0] = '\\0';\n"
+        "#ifndef MS2_WINDOWS_UNIVERSAL\n"
+        "\t{\n"
+        "\t\tconst char *rp = getenv(\"ZPHONE_LIVE_RTCP_FILE\");\n"
+        "\t\tif (rp && rp[0]) snprintf(d->live_rtcp_path, sizeof(d->live_rtcp_path), \"%s\", rp);\n"
+        "\t}\n"
+        "#endif\n",
         "ms_opus_enc_init",
     )
 
@@ -124,18 +132,23 @@ def patch_msopus_c(msopus_path: Path) -> None:
         "ms_opus_enc_preprocess",
     )
 
-    # 5. Ensure output frame buffer has enough room for DRED + live RTCP updates (~1Hz)
+    # 5. Ensure output frame buffer has enough room for high CBR (up to 510 kbps) & DRED + thread-safe live RTCP (~1Hz)
     txt = replace_once(
         txt,
         "\tmax_frame_byte_size = MAX_BYTES_PER_MS * ptime / frame_count;\n",
         "\tmax_frame_byte_size = MAX_BYTES_PER_MS * ptime / frame_count;\n"
-        "\tif (d->usedred && max_frame_byte_size < 1500) max_frame_byte_size = 1500;\n"
+        "\tif (max_frame_byte_size < 1500) max_frame_byte_size = 1500;\n"
         "\tif (d->state && (++d->rtcp_poll_cnt % 50) == 0) {\n"
-        "#ifndef MS2_WINDOWS_UNIVERSAL\n"
-        "\t\tconst char *ev_loss = getenv(\"ZPHONE_LIVE_OPUS_LOSS\");\n"
-        "\t\tif (ev_loss && ev_loss[0]) {\n"
-        "\t\t\tint lv = atoi(ev_loss);\n"
-        "\t\t\tif (lv < 0) lv = 0;\n"
+        "\t\tint lv = -1;\n"
+        "\t\tint ld = -1;\n"
+        "\t\tif (d->live_rtcp_path[0]) {\n"
+        "\t\t\tFILE *rfp = fopen(d->live_rtcp_path, \"r\");\n"
+        "\t\t\tif (rfp) {\n"
+        "\t\t\t\tif (fscanf(rfp, \"%d %d\", &lv, &ld) < 1) { lv = -1; ld = -1; }\n"
+        "\t\t\t\tfclose(rfp);\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t\tif (lv >= 0) {\n"
         "\t\t\tif (lv > 100) lv = 100;\n"
         "\t\t\tif (lv != d->last_live_loss) {\n"
         "\t\t\t\td->last_live_loss = lv;\n"
@@ -144,20 +157,14 @@ def patch_msopus_c(msopus_path: Path) -> None:
         "\t\t\t}\n"
         "\t\t}\n"
         "#ifdef OPUS_SET_DRED_DURATION\n"
-        "\t\tif (d->usedred) {\n"
-        "\t\t\tconst char *ev_dred = getenv(\"ZPHONE_LIVE_DRED_DUR\");\n"
-        "\t\t\tif (ev_dred && ev_dred[0]) {\n"
-        "\t\t\t\tint ld = atoi(ev_dred);\n"
-        "\t\t\t\tif (ld < 0) ld = 0;\n"
-        "\t\t\t\tif (ld > 104) ld = 104;\n"
-        "\t\t\t\tif (ld != d->last_live_dred) {\n"
-        "\t\t\t\t\td->last_live_dred = ld;\n"
-        "\t\t\t\t\td->dred_duration = ld;\n"
-        "\t\t\t\t\topus_encoder_ctl(d->state, OPUS_SET_DRED_DURATION(ld));\n"
-        "\t\t\t\t}\n"
+        "\t\tif (d->usedred && ld >= 0) {\n"
+        "\t\t\tif (ld > 104) ld = 104;\n"
+        "\t\t\tif (ld != d->last_live_dred) {\n"
+        "\t\t\t\td->last_live_dred = ld;\n"
+        "\t\t\t\td->dred_duration = ld;\n"
+        "\t\t\t\topus_encoder_ctl(d->state, OPUS_SET_DRED_DURATION(ld));\n"
         "\t\t\t}\n"
         "\t\t}\n"
-        "#endif\n"
         "#endif\n"
         "\t}\n",
         "ms_opus_enc_process buffer size and live RTCP",
@@ -269,29 +276,32 @@ def patch_msopus_c(msopus_path: Path) -> None:
         "\t\t} else {"
     )
     new_conceal = (
-        "\t\t/* Try Opus DRED from upcoming packets (seq+2..seq+6) before falling back to FEC/PLC */\n"
+        "\t\t/* Prefer in-band LBRR FEC on single-packet loss; use Opus DRED (lookahead up to 52 pkts = 1040ms) otherwise */\n"
         "\t\tframes = 0;\n"
         "#ifdef OPUS_SET_DRED_DURATION\n"
-        "\t\tif (d->dred_dec && d->dred && d->rtp_picker_context.picker &&\n"
-        "\t\t    d->rtp_picker_context.picker(&d->rtp_picker_context, d->sequence_number + 1) == NULL) {\n"
-        "\t\t\tint lookahead;\n"
-        "\t\t\tfor (lookahead = 2; lookahead <= 6; lookahead++) {\n"
-        "\t\t\t\tmblk_t *fut = d->rtp_picker_context.picker(&d->rtp_picker_context, d->sequence_number + lookahead);\n"
-        "\t\t\t\tif (fut) {\n"
-        "\t\t\t\t\tuint8_t *fut_payload = NULL;\n"
-        "\t\t\t\t\tint fut_len = rtp_get_payload(fut, &fut_payload);\n"
-        "\t\t\t\t\tif (fut_payload && fut_len > 0) {\n"
-        "\t\t\t\t\t\tint dred_end = 0;\n"
-        "\t\t\t\t\t\topus_int32 offset = (opus_int32)((lookahead - 1) * d->lastPacketLength);\n"
-        "\t\t\t\t\t\tint dred_amount = opus_dred_parse(\n"
-        "\t\t\t\t\t\t    d->dred_dec, d->dred, fut_payload, fut_len, offset, d->samplerate, &dred_end, 0);\n"
-        "\t\t\t\t\t\tif (dred_amount >= offset && offset > 0) {\n"
-        "\t\t\t\t\t\t\tint dred_frames = opus_decoder_dred_decode(\n"
-        "\t\t\t\t\t\t\t    d->state, d->dred, offset, (opus_int16 *)om->b_wptr, d->lastPacketLength);\n"
-        "\t\t\t\t\t\t\tif (dred_frames > 0) {\n"
-        "\t\t\t\t\t\t\t\tframes = dred_frames;\n"
-        "\t\t\t\t\t\t\t\td->statsdred++;\n"
-        "\t\t\t\t\t\t\t\tbreak;\n"
+        "\t\t{\n"
+        "\t\t\tint has_lbrr = (payload && imLength > 0 && opus_packet_has_lbrr(payload, (opus_int32)imLength) > 0);\n"
+        "\t\t\tif (!has_lbrr && d->dred_dec && d->dred && d->rtp_picker_context.picker &&\n"
+        "\t\t\t    d->rtp_picker_context.picker(&d->rtp_picker_context, d->sequence_number + 1) == NULL) {\n"
+        "\t\t\t\tint lookahead;\n"
+        "\t\t\t\tfor (lookahead = 2; lookahead <= 52; lookahead++) {\n"
+        "\t\t\t\t\tmblk_t *fut = d->rtp_picker_context.picker(&d->rtp_picker_context, d->sequence_number + lookahead);\n"
+        "\t\t\t\t\tif (fut) {\n"
+        "\t\t\t\t\t\tuint8_t *fut_payload = NULL;\n"
+        "\t\t\t\t\t\tint fut_len = rtp_get_payload(fut, &fut_payload);\n"
+        "\t\t\t\t\t\tif (fut_payload && fut_len > 0) {\n"
+        "\t\t\t\t\t\t\tint dred_end = 0;\n"
+        "\t\t\t\t\t\t\topus_int32 offset = (opus_int32)((lookahead - 1) * d->lastPacketLength);\n"
+        "\t\t\t\t\t\t\tint dred_amount = opus_dred_parse(\n"
+        "\t\t\t\t\t\t\t    d->dred_dec, d->dred, fut_payload, fut_len, offset, d->samplerate, &dred_end, 0);\n"
+        "\t\t\t\t\t\t\tif (dred_amount >= offset && offset > 0) {\n"
+        "\t\t\t\t\t\t\t\tint dred_frames = opus_decoder_dred_decode(\n"
+        "\t\t\t\t\t\t\t\t    d->state, d->dred, offset, (opus_int16 *)om->b_wptr, d->lastPacketLength);\n"
+        "\t\t\t\t\t\t\t\tif (dred_frames > 0) {\n"
+        "\t\t\t\t\t\t\t\t\tframes = dred_frames;\n"
+        "\t\t\t\t\t\t\t\t\td->statsdred++;\n"
+        "\t\t\t\t\t\t\t\t\tbreak;\n"
+        "\t\t\t\t\t\t\t\t}\n"
         "\t\t\t\t\t\t\t}\n"
         "\t\t\t\t\t\t}\n"
         "\t\t\t\t\t}\n"

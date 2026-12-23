@@ -5,6 +5,8 @@ from typing import Optional
 
 from gi.repository import Gio, GLib
 
+from .i18n import tr
+
 try:
     import gi
 
@@ -26,6 +28,7 @@ class SoundAlertPlayer:
         self._ring_timer_id: Optional[int] = None
         self._ring_phase = False
         self._custom_ring_path: str = ""
+        self._has_bus_watch = False
 
     def set_custom_ringtone(self, path: str) -> None:
         self._custom_ring_path = path or ""
@@ -46,6 +49,7 @@ class SoundAlertPlayer:
                     bus.connect("message::eos", self._on_file_eos)
                     pipe.set_state(Gst.State.PLAYING)
                     self._ring_pipeline = pipe
+                    self._has_bus_watch = True
                     return
             except Exception:
                 pass
@@ -82,6 +86,14 @@ class SoundAlertPlayer:
             GLib.source_remove(self._ring_timer_id)
             self._ring_timer_id = None
         if self._ring_pipeline is not None:
+            if self._has_bus_watch:
+                try:
+                    bus = self._ring_pipeline.get_bus()
+                    if bus is not None:
+                        bus.remove_signal_watch()
+                except Exception:
+                    pass
+                self._has_bus_watch = False
             try:
                 self._ring_pipeline.set_state(Gst.State.NULL)
             except Exception:
@@ -111,21 +123,21 @@ class NotificationManager:
         self.sound = SoundAlertPlayer()
 
     def notify_incoming_call(self, call_id: int, caller_name: str, caller_uri: str, is_video: bool) -> None:
-        self.sound.start_ringing()
         if not self.enabled:
             return
+        self.sound.start_ringing()
         try:
             notif = Gio.Notification.new(
-                "Входящий видеозвонок" if is_video else "Входящий звонок"
+                tr("Входящий видеозвонок" if is_video else "Входящий звонок")
             )
             notif.set_body(f"{caller_name}\n{caller_uri}")
             notif.set_priority(Gio.NotificationPriority.URGENT)
             notif.set_default_action("app.show-window")
             notif.add_button_with_target(
-                "Ответить", "app.accept-call", GLib.Variant.new_int32(call_id)
+                tr("Ответить"), "app.accept-call", GLib.Variant.new_int32(call_id)
             )
             notif.add_button_with_target(
-                "Отклонить", "app.decline-call", GLib.Variant.new_int32(call_id)
+                tr("Отклонить"), "app.decline-call", GLib.Variant.new_int32(call_id)
             )
             self.app.send_notification(f"call-{call_id}", notif)
         except Exception:
@@ -139,11 +151,11 @@ class NotificationManager:
             pass
 
     def notify_message(self, peer_name: str, peer_uri: str, body: str) -> None:
-        self.sound.play_message_chime()
         if not self.enabled:
             return
+        self.sound.play_message_chime()
         try:
-            notif = Gio.Notification.new(f"SIP сообщение от {peer_name}")
+            notif = Gio.Notification.new(tr(f"SIP сообщение от {peer_name}"))
             preview = body if len(body) <= 160 else body[:157] + "..."
             notif.set_body(preview)
             notif.set_priority(Gio.NotificationPriority.NORMAL)

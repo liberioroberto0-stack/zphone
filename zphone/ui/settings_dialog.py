@@ -103,6 +103,7 @@ class SettingsDialog(Adw.PreferencesWindow):
         self.on_settings_updated = on_settings_updated
         self._preview_timer_id: Optional[int] = None
         self._preview_active = False
+        self._closed = False
 
         self._build_accounts_page()
         self._build_media_page()
@@ -117,7 +118,12 @@ class SettingsDialog(Adw.PreferencesWindow):
         self.connect("close-request", self._on_close)
 
     def _on_close(self, _win) -> bool:
+        self._closed = True
         self._stop_camera_preview()
+        if hasattr(self, "rec_row"):
+            self._save_rec_dir(self.rec_row)
+        if hasattr(self, "ring_file_row"):
+            self._save_ringtone(self.ring_file_row)
         self.on_settings_updated()
         return False
 
@@ -259,7 +265,7 @@ class SettingsDialog(Adw.PreferencesWindow):
         body.append(grp1)
 
         grp2 = Adw.PreferencesGroup(title="Шифрование, NAT и сеть")
-        enc_model = Gtk.StringList.new([lbl for _c, lbl in ENC_OPTIONS])
+        enc_model = Gtk.StringList.new([tr(lbl) for _c, lbl in ENC_OPTIONS])
         enc_row = Adw.ComboRow(title="Шифрование медиа", model=enc_model)
         enc_idx = next((i for i, (c, _) in enumerate(ENC_OPTIONS) if c == acc.encryption), 0)
         enc_row.set_selected(enc_idx)
@@ -354,10 +360,10 @@ class SettingsDialog(Adw.PreferencesWindow):
         self._cap_devs = cap_devs
         self._play_devs = play_devs
 
-        in_labels = [f"{d.name} ({d.driver})" if d.driver else d.name for d in cap_devs] or ["По умолчанию"]
+        in_labels = [f"{d.name} ({d.driver})" if d.driver else d.name for d in cap_devs] or [tr("По умолчанию")]
         self.in_row = Adw.ComboRow(title="Микрофон", model=Gtk.StringList.new(in_labels))
         saved_in = self.controller.storage.get_setting("audio_input_id", "")
-        if not saved_in:
+        if not saved_in or not any(d.id == saved_in for d in cap_devs):
             def_in = self.controller.pick_default_audio_device(audio_devs, is_capture=True)
             saved_in = def_in.id if def_in else ""
         for idx, d in enumerate(cap_devs):
@@ -367,10 +373,10 @@ class SettingsDialog(Adw.PreferencesWindow):
         self.in_row.connect("notify::selected", self._on_audio_in_changed)
         audio_grp.add(self.in_row)
 
-        out_labels = [f"{d.name} ({d.driver})" if d.driver else d.name for d in play_devs] or ["По умолчанию"]
+        out_labels = [f"{d.name} ({d.driver})" if d.driver else d.name for d in play_devs] or [tr("По умолчанию")]
         self.out_row = Adw.ComboRow(title="Динамики / Наушники", model=Gtk.StringList.new(out_labels))
         saved_out = self.controller.storage.get_setting("audio_output_id", "")
-        if not saved_out:
+        if not saved_out or not any(d.id == saved_out for d in play_devs):
             def_out = self.controller.pick_default_audio_device(audio_devs, is_capture=False)
             saved_out = def_out.id if def_out else ""
         for idx, d in enumerate(play_devs):
@@ -382,7 +388,7 @@ class SettingsDialog(Adw.PreferencesWindow):
 
         self.ring_row = Adw.ComboRow(title="Устройство звонка (рингтон)", model=Gtk.StringList.new(out_labels))
         saved_ring = self.controller.storage.get_setting("audio_ringer_id", "")
-        if not saved_ring:
+        if not saved_ring or not any(d.id == saved_ring for d in play_devs):
             def_ring = self.controller.pick_default_audio_device(audio_devs, is_capture=False)
             saved_ring = def_ring.id if def_ring else ""
         for idx, d in enumerate(play_devs):
@@ -397,7 +403,7 @@ class SettingsDialog(Adw.PreferencesWindow):
         # Video group
         vid_grp = Adw.PreferencesGroup(title="Камера и видео")
         self._vid_devs = self.controller.engine.get_video_devices()
-        v_labels = self._vid_devs if self._vid_devs else ["Камера не обнаружена"]
+        v_labels = self._vid_devs if self._vid_devs else [tr("Камера не обнаружена")]
         self.cam_row = Adw.ComboRow(title="Веб-камера (V4L2)", model=Gtk.StringList.new(v_labels))
         saved_cam = self.controller.storage.get_setting("video_device", "")
         for idx, name in enumerate(self._vid_devs):
@@ -529,7 +535,7 @@ class SettingsDialog(Adw.PreferencesWindow):
 
         self.opus_bw_row = Adw.ComboRow(
             title="Полоса пропускания Opus",
-            model=Gtk.StringList.new([lbl for _v, lbl in OPUS_BW_OPTIONS]),
+            model=Gtk.StringList.new([tr(lbl) for _v, lbl in OPUS_BW_OPTIONS]),
         )
         bw_idx = next((i for i, (v, _) in enumerate(OPUS_BW_OPTIONS) if v == opus_s["bandwidth"]), 0)
         self.opus_bw_row.set_selected(bw_idx)
@@ -736,7 +742,7 @@ class SettingsDialog(Adw.PreferencesWindow):
             description="Глобальные настройки шифрования по умолчанию для всех звонков.",
         )
 
-        enc_model = Gtk.StringList.new([lbl for _c, lbl in ENC_OPTIONS])
+        enc_model = Gtk.StringList.new([tr(lbl) for _c, lbl in ENC_OPTIONS])
         self.def_enc_row = Adw.ComboRow(title="Шифрование по умолчанию", model=enc_model)
         cur_enc = int(self.controller.storage.get_setting("default_encryption", str(ENC_ZRTP)))
         enc_idx = next((i for i, (c, _) in enumerate(ENC_OPTIONS) if c == cur_enc), 0)
@@ -810,16 +816,17 @@ class SettingsDialog(Adw.PreferencesWindow):
         rec_dir = self.controller.storage.get_setting(
             "recordings_dir", str(self.controller.recordings_dir)
         )
-        self.rec_row = Adw.EntryRow(title="Папка для записей звонков", text=rec_dir)
-        self.rec_row.connect("changed", self._save_rec_dir)
+        self.rec_row = Adw.EntryRow(title="Папка для записей звонков", text=rec_dir, show_apply_button=True)
+        self.rec_row.connect("apply", self._save_rec_dir)
         gen_grp.add(self.rec_row)
 
         ring_path = self.controller.storage.get_setting("ringtone_path", "")
         self.ring_file_row = Adw.EntryRow(
             title="Файл рингтона (опц., WAV/OGG/MP3)",
             text=ring_path,
+            show_apply_button=True,
         )
-        self.ring_file_row.connect("changed", self._save_ringtone)
+        self.ring_file_row.connect("apply", self._save_ringtone)
         gen_grp.add(self.ring_file_row)
 
         page.add(gen_grp)
@@ -870,11 +877,13 @@ class SettingsDialog(Adw.PreferencesWindow):
             lic_grp = Adw.PreferencesGroup(title="Активация ZPhone")
             unlocked = self.controller.is_license_unlocked()
             dev_id = self.controller.get_device_id_formatted()
+            exp_lbl = lic.get_expiry_label(self.controller.storage)
+            exp_suffix = f" (до {exp_lbl})" if exp_lbl else ""
 
             self.lic_status_row = Adw.ActionRow(
                 title="Статус",
                 subtitle=(
-                    "Активировано (Opus DRED без ограничений)"
+                    f"Активировано{exp_suffix} (Opus DRED без ограничений)"
                     if unlocked
                     else f"Ограничение {lic.get_call_limit_seconds()} сек при включённом Opus DRED (обычный Opus и другие кодеки без ограничений)"
                 ),
@@ -945,13 +954,20 @@ class SettingsDialog(Adw.PreferencesWindow):
             display.get_clipboard().set(text)
 
     def _on_activate_license(self, _btn: Gtk.Button) -> None:
+        from .. import license as lic
         key = self.lic_entry_row.get_text().strip()
         if self.controller.activate_license(key):
-            self.lic_status_row.set_subtitle("Активировано (без ограничения длительности)")
+            exp_lbl = lic.get_expiry_label(self.controller.storage)
+            exp_suffix = f" (до {exp_lbl})" if exp_lbl else ""
+            self.lic_status_row.set_subtitle(tr(f"Активировано{exp_suffix} (Opus DRED без ограничений)"))
+            if hasattr(self, "opus_dred_row"):
+                self.opus_dred_row.set_subtitle(
+                    tr("Глубокое восстановление потерянных пакетов речи (libopus 1.6.1) — активировано")
+                )
             self.lic_entry_row.set_text("")
             self.lic_entry_row.set_visible(False)
         else:
-            self.lic_status_row.set_subtitle("Неверный ключ активации для этого устройства")
+            self.lic_status_row.set_subtitle(tr("Неверный ключ активации для этого устройства"))
 
     def _on_lang_changed(self, row: Adw.ComboRow, _pspec) -> None:
         lang = "en" if row.get_selected() == 1 else "ru"
@@ -966,7 +982,7 @@ class SettingsDialog(Adw.PreferencesWindow):
             self._pending_release = None
             self.upd_install_btn.set_visible(False)
             self.upd_progress.set_visible(False)
-            self.upd_action_row.set_subtitle("Проверка обновлений отключена")
+            self.upd_action_row.set_subtitle(tr("Проверка обновлений отключена"))
 
     def _on_check_updates(self, _btn: Gtk.Button) -> None:
         import threading
@@ -976,7 +992,7 @@ class SettingsDialog(Adw.PreferencesWindow):
         self.upd_install_btn.set_visible(False)
         self.upd_progress.set_visible(False)
         self._pending_release = None
-        self.upd_action_row.set_subtitle("Проверка...")
+        self.upd_action_row.set_subtitle(tr("Проверка..."))
 
         def _worker():
             from .. import license as lic
@@ -985,12 +1001,14 @@ class SettingsDialog(Adw.PreferencesWindow):
             info = fetch_latest_release(__version__)
 
             def _apply():
+                if self._closed:
+                    return False
                 self.upd_action_row.set_subtitle(info.message)
                 self.upd_btn.set_sensitive(self.upd_en_row.get_active())
                 if info.is_newer:
                     if info.asset_url:
                         self._pending_release = info
-                        self.upd_install_btn.set_label(f"Обновить до {info.tag}")
+                        self.upd_install_btn.set_label(tr(f"Обновить до {info.tag}"))
                         self.upd_install_btn.set_sensitive(True)
                         self.upd_install_btn.set_visible(True)
                     elif info.html_url:
@@ -1013,17 +1031,19 @@ class SettingsDialog(Adw.PreferencesWindow):
         self.upd_install_btn.set_sensitive(False)
         self.upd_progress.set_fraction(0.0)
         self.upd_progress.set_visible(True)
-        self.upd_action_row.set_subtitle(f"Скачивание {info.asset_name}...")
+        self.upd_action_row.set_subtitle(tr(f"Скачивание {info.asset_name}..."))
 
         def _on_progress(done: int, total: int) -> None:
             def _ui():
+                if self._closed:
+                    return False
                 if total > 0:
                     frac = min(1.0, done / total)
                     self.upd_progress.set_fraction(frac)
                     mb_done = done / (1024 * 1024)
                     mb_tot = total / (1024 * 1024)
                     self.upd_action_row.set_subtitle(
-                        f"Скачивание: {int(frac * 100)}% ({mb_done:.1f} / {mb_tot:.1f} МБ)"
+                        tr(f"Скачивание: {int(frac * 100)}% ({mb_done:.1f} / {mb_tot:.1f} МБ)")
                     )
                 else:
                     self.upd_progress.pulse()
@@ -1035,9 +1055,11 @@ class SettingsDialog(Adw.PreferencesWindow):
             try:
                 path = download_release_asset(info, on_progress=_on_progress)
             except Exception as exc:
-                err_msg = f"Ошибка скачивания: {exc}"
+                err_msg = tr(f"Ошибка скачивания: {exc}")
 
                 def _fail():
+                    if self._closed:
+                        return False
                     self.upd_action_row.set_subtitle(err_msg)
                     self.upd_progress.set_visible(False)
                     self.upd_btn.set_sensitive(self.upd_en_row.get_active())
@@ -1047,25 +1069,30 @@ class SettingsDialog(Adw.PreferencesWindow):
                 GLib.idle_add(_fail)
                 return
 
-            GLib.idle_add(
-                lambda: (
-                    self.upd_action_row.set_subtitle("Установка обновления (введите пароль в окне системы)..."),
-                    self.upd_progress.set_fraction(1.0),
-                    False,
-                )[2]
-            )
+            if self._closed:
+                return
+
+            def _install_ui():
+                if self._closed:
+                    return False
+                self.upd_action_row.set_subtitle(tr("Установка обновления (введите пароль в окне системы)..."))
+                self.upd_progress.set_fraction(1.0)
+                return False
+
+            GLib.idle_add(_install_ui)
             ok, msg, should_exit = apply_downloaded_update(path)
 
             def _done():
-                self.upd_action_row.set_subtitle(msg)
-                self.upd_progress.set_visible(False)
+                if not self._closed:
+                    self.upd_action_row.set_subtitle(msg)
+                    self.upd_progress.set_visible(False)
                 if ok and should_exit:
                     app = Gtk.Application.get_default()
                     GLib.timeout_add(
                         200,
                         lambda: (app.quit() if app is not None else os._exit(0), False)[1],
                     )
-                else:
+                elif not self._closed:
                     self.upd_btn.set_sensitive(self.upd_en_row.get_active())
                     self.upd_install_btn.set_sensitive(True)
                 return False
@@ -1089,12 +1116,18 @@ class SettingsDialog(Adw.PreferencesWindow):
         self.controller.engine.set_nat_policy(stun, ice)
 
     def _save_rec_dir(self, row: Adw.EntryRow) -> None:
+        from pathlib import Path
         p = row.get_text().strip()
-        if p:
-            self.controller.storage.set_setting("recordings_dir", p)
-            self.controller.engine.set_recordings_dir(p)
+        if not p:
+            return
+        try:
+            Path(p).mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        self.controller.recordings_dir = Path(p)
+        self.controller.storage.set_setting("recordings_dir", p)
+        self.controller.engine.set_recordings_dir(p)
 
     def _save_ringtone(self, row: Adw.EntryRow) -> None:
         p = row.get_text().strip()
         self.controller.storage.set_setting("ringtone_path", p)
-        self.controller.engine.set_ringtone(p)

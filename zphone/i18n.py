@@ -183,9 +183,32 @@ RU_TO_EN: Dict[str, str] = {
     "Автоподстройка потерь (OPUS_SET_PACKET_LOSS_PERC) по RTCP": "Auto Packet Loss (OPUS_SET_PACKET_LOSS_PERC) via RTCP",
     "Автоподстройка потерь по RTCP": "Auto Packet Loss via RTCP",
     "Меняет OPUS_SET_PACKET_LOSS_PERC на лету по потерям RTCP RR/XR": "Adjusts OPUS_SET_PACKET_LOSS_PERC live from RTCP RR/XR",
+    "Меняет OPUS_SET_PACKET_LOSS_PERC на лету по RTCP RR/XR": "Adjusts OPUS_SET_PACKET_LOSS_PERC live from RTCP RR/XR",
     "Динамическая подстройка DRED (OPUS_SET_DRED_DURATION) по RTCP": "Dynamic DRED (OPUS_SET_DRED_DURATION) via RTCP",
     "Динамический DRED по RTCP": "Dynamic DRED via RTCP",
     "Меняет OPUS_SET_DRED_DURATION на лету по потерям RTCP RR/XR": "Adjusts OPUS_SET_DRED_DURATION live from RTCP RR/XR",
+    "Меняет OPUS_SET_DRED_DURATION на лету по RTCP RR/XR": "Adjusts OPUS_SET_DRED_DURATION live from RTCP RR/XR",
+    "Лимит Opus DRED": "Opus DRED Limit",
+    "SIP: не подключён": "SIP: disconnected",
+    "SIP: нет аккаунтов": "SIP: no accounts",
+    "Демо-режим": "Demo mode",
+    "Запись остановлена": "Recording stopped",
+    "ZRTP SAS подтверждён и сохранён в кэше": "ZRTP SAS verified and cached",
+    "Подтверждение ZRTP SAS сброшено": "ZRTP SAS verification cleared",
+    "Проверка отключена": "Checks disabled",
+    "Установка отменена пользователем": "Installation cancelled by user",
+    "Обновление установлено! Перезапуск ZPhone...": "Update installed! Restarting ZPhone...",
+    "Запуск установщика обновления...": "Launching update installer...",
+    "Запуск установки обновления...": "Starting update installation...",
+    "Применение портативного обновления...": "Applying portable update...",
+    "Скачанный файл обновления не найден": "Downloaded update file not found",
+    "Загрузка прервалась неполностью": "Download was interrupted",
+    "В релизе не найден установочный файл для вашей ОС": "No installer package found for your OS in this release",
+    "Не удалось совершить звонок — проверьте SIP-аккаунт и адрес.": "Failed to place call — check your SIP account and address.",
+    "Введите SIP URI или номер для перевода:": "Enter SIP URI or number to transfer to:",
+    "SIP-адрес или номер:": "SIP address or number:",
+    "0 (авто)": "0 (auto)",
+    " мс": " ms",
     "FEC (useinbandfec=1) — коррекция потерь пакетов": "FEC (useinbandfec=1) — in-band packet loss correction",
     "Встроенная коррекция потерянных пакетов": "Built-in packet loss recovery",
     "DTX (usedtx=1) — экономия трафика в паузах": "DTX (usedtx=1) — save bandwidth during silence",
@@ -419,7 +442,14 @@ _PREFIX_REPLACEMENTS = [
     ("Сопровождаемый перевод на ", "Attended transfer to "),
     ("Соединить с ", "Connect with "),
     ("Статус: Ограничение ", "Status: Limit "),
+    ("Статус: Активировано", "Status: Activated"),
+    ("Активировано (", "Activated ("),
     ("Ограничение ", "Limit "),
+    ("Звонок завершён: лимит Opus DRED (", "Call ended: Opus DRED limit ("),
+    ("Звонок завершён: без ключа активации Opus DRED ограничен ", "Call ended: without an activation key Opus DRED is limited to "),
+    ("Автоустановка не поддерживается для файла: ", "Auto-install is not supported for file: "),
+    ("Не найден pkexec/apt-get. Установите вручную: ", "pkexec/apt-get not found. Install manually: "),
+    ("Архив скачан: ", "Archive downloaded: "),
     ("Премиум-функция (libopus 1.6.1). Без ключа активации на Opus ограничение ", "Premium feature (libopus 1.6.1). Without a key, Opus calls are limited to "),
     ("DRED (usedred=1) • Премиум (без ключа активации на Opus ограничение ", "DRED (usedred=1) • Premium (without a key, Opus limit "),
     ("ZRTP подтверждён (", "ZRTP verified ("),
@@ -431,6 +461,10 @@ _PREFIX_REPLACEMENTS = [
 
 _INLINE_REPLACEMENTS = [
     (" (у вас ", " (current "),
+    (" (до ", " (until "),
+    (" (Opus DRED без ограничений)", " (Opus DRED unlimited)"),
+    (" без ключа активации", " without an activation key"),
+    ("Обычный Opus (без DRED) и другие кодеки работают без ограничений.", "Standard Opus (without DRED) and other codecs are unlimited."),
     (" сек при включённом Opus DRED (обычный Opus и другие кодеки без ограничений)", " sec when Opus DRED is enabled (standard Opus & other codecs unlimited)"),
     (" (SAS подтверждён)", " (SAS verified)"),
     ("•  ● ЗАПИСЬ", "•  ● REC"),
@@ -522,50 +556,79 @@ def translate_gtk_tree(widget) -> None:
         pass
 
 
+def _translate_single_qt_widget(widget) -> None:
+    if hasattr(widget, "windowTitle") and hasattr(widget, "setWindowTitle"):
+        t = widget.windowTitle()
+        if t:
+            nt = tr(t)
+            if nt != t:
+                widget.setWindowTitle(nt)
+    if hasattr(widget, "text") and hasattr(widget, "setText"):
+        cls_name = type(widget).__name__
+        if cls_name not in ("QLineEdit", "QTextEdit", "QPlainTextEdit"):
+            t = widget.text()
+            if isinstance(t, str) and t:
+                nt = tr(t)
+                if nt != t:
+                    widget.setText(nt)
+    if hasattr(widget, "placeholderText") and hasattr(widget, "setPlaceholderText"):
+        t = widget.placeholderText()
+        if t:
+            nt = tr(t)
+            if nt != t:
+                widget.setPlaceholderText(nt)
+    if hasattr(widget, "toolTip") and hasattr(widget, "setToolTip"):
+        t = widget.toolTip()
+        if t:
+            nt = tr(t)
+            if nt != t:
+                widget.setToolTip(nt)
+    if hasattr(widget, "tabText") and hasattr(widget, "setTabText") and hasattr(widget, "count"):
+        for i in range(widget.count()):
+            t = widget.tabText(i)
+            if t:
+                nt = tr(t)
+                if nt != t:
+                    widget.setTabText(i, nt)
+    if hasattr(widget, "itemText") and hasattr(widget, "setItemText") and hasattr(widget, "count"):
+        for i in range(widget.count()):
+            t = widget.itemText(i)
+            if t:
+                nt = tr(t)
+                if nt != t:
+                    widget.setItemText(i, nt)
+    if hasattr(widget, "specialValueText") and hasattr(widget, "setSpecialValueText"):
+        t = widget.specialValueText()
+        if t:
+            nt = tr(t)
+            if nt != t:
+                widget.setSpecialValueText(nt)
+    if hasattr(widget, "suffix") and hasattr(widget, "setSuffix"):
+        t = widget.suffix()
+        if t:
+            nt = tr(t)
+            if nt != t:
+                widget.setSuffix(nt)
+
+
 def translate_qt_tree(widget) -> None:
-    """Recursively translate visible text on a Qt 6 / PySide6 widget tree when lang == 'en'."""
+    """Translate visible text on a Qt 6 / PySide6 widget tree in a single flat pass when lang == 'en'."""
     if _LANG != "en" or widget is None:
         return
     try:
-        if hasattr(widget, "windowTitle") and hasattr(widget, "setWindowTitle"):
-            t = widget.windowTitle()
-            if t:
-                nt = tr(t)
-                if nt != t:
-                    widget.setWindowTitle(nt)
-        if hasattr(widget, "text") and hasattr(widget, "setText"):
-            # Skip QLineEdit / QTextEdit user input values
-            cls_name = type(widget).__name__
-            if cls_name not in ("QLineEdit", "QTextEdit", "QPlainTextEdit"):
-                t = widget.text()
-                if isinstance(t, str) and t:
-                    nt = tr(t)
-                    if nt != t:
-                        widget.setText(nt)
-        if hasattr(widget, "placeholderText") and hasattr(widget, "setPlaceholderText"):
-            t = widget.placeholderText()
-            if t:
-                nt = tr(t)
-                if nt != t:
-                    widget.setPlaceholderText(nt)
-        if hasattr(widget, "toolTip") and hasattr(widget, "setToolTip"):
-            t = widget.toolTip()
-            if t:
-                nt = tr(t)
-                if nt != t:
-                    widget.setToolTip(nt)
-        if hasattr(widget, "tabText") and hasattr(widget, "setTabText") and hasattr(widget, "count"):
-            for i in range(widget.count()):
-                t = widget.tabText(i)
-                if t:
-                    nt = tr(t)
-                    if nt != t:
-                        widget.setTabText(i, nt)
+        _translate_single_qt_widget(widget)
         if hasattr(widget, "findChildren"):
+            from PySide6.QtGui import QAction
             from PySide6.QtWidgets import QWidget
 
             for ch in widget.findChildren(QWidget):
                 if ch is not widget:
-                    translate_qt_tree(ch)
+                    _translate_single_qt_widget(ch)
+            for act in widget.findChildren(QAction):
+                t = act.text()
+                if t:
+                    nt = tr(t)
+                    if nt != t:
+                        act.setText(nt)
     except Exception:
         pass

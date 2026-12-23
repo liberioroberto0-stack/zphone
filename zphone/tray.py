@@ -5,6 +5,8 @@ from typing import Callable, Optional
 
 from gi.repository import Gio, GLib
 
+from .i18n import tr
+
 SNI_XML = """
 <node>
   <interface name='org.kde.StatusNotifierItem'>
@@ -84,13 +86,14 @@ class SystemTrayIcon:
         self._sni_reg_id = 0
         self._menu_reg_id = 0
         self._bus_name_id = 0
+        self.is_registered = False
 
         self._status = "Active"
         self._icon_name = "call-start-symbolic"
         self._tooltip_title = "ZPhone"
         self._tooltip_body = "SIP / ZRTP Softphone"
         self._menu_revision = 1
-        self._status_label = "SIP: не подключён"
+        self._status_label = tr("SIP: не подключён")
 
         self._register()
 
@@ -141,10 +144,17 @@ class SystemTrayIcon:
                 Gio.DBusCallFlags.NONE,
                 1000,
                 None,
-                None,
+                self._on_sni_registered,
             )
         except Exception:
-            pass
+            self.is_registered = False
+
+    def _on_sni_registered(self, conn: Gio.DBusConnection, res: Gio.AsyncResult) -> None:
+        try:
+            conn.call_finish(res)
+            self.is_registered = True
+        except Exception:
+            self.is_registered = False
 
     def update_state(self, status_text: str, attention: bool = False) -> None:
         self._tooltip_body = status_text
@@ -179,13 +189,27 @@ class SystemTrayIcon:
             pass
 
     def destroy(self) -> None:
+        self.is_registered = False
         if self._conn:
             if self._sni_reg_id:
-                self._conn.unregister_object(self._sni_reg_id)
+                try:
+                    self._conn.unregister_object(self._sni_reg_id)
+                except Exception:
+                    pass
+                self._sni_reg_id = 0
             if self._menu_reg_id:
-                self._conn.unregister_object(self._menu_reg_id)
+                try:
+                    self._conn.unregister_object(self._menu_reg_id)
+                except Exception:
+                    pass
+                self._menu_reg_id = 0
+            self._conn = None
         if self._bus_name_id:
-            Gio.bus_unown_name(self._bus_name_id)
+            try:
+                Gio.bus_unown_name(self._bus_name_id)
+            except Exception:
+                pass
+            self._bus_name_id = 0
 
     # SNI D-Bus handlers
     def _handle_sni_call(self, _conn, _sender, _path, _iface, method, _params, invocation):
@@ -227,8 +251,8 @@ class SystemTrayIcon:
         items = [
             self._menu_item(1, {"label": self._status_label, "enabled": False}),
             self._menu_item(2, {"type": "separator"}),
-            self._menu_item(3, {"label": "Показать / скрыть ZPhone", "enabled": True}),
-            self._menu_item(4, {"label": "Выход", "enabled": True}),
+            self._menu_item(3, {"label": tr("Показать / скрыть ZPhone"), "enabled": True}),
+            self._menu_item(4, {"label": tr("Выход"), "enabled": True}),
         ]
         return self._menu_item(0, {"children-display": "submenu"}, items)
 

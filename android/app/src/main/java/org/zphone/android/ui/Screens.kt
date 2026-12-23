@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,10 +25,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -86,6 +89,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -102,6 +106,7 @@ import org.zphone.android.data.ActiveCallUi
 import org.zphone.android.data.CallStatsUi
 import org.zphone.android.data.Contact
 import org.zphone.android.data.I18n
+import org.zphone.android.data.LicenseManager
 import org.zphone.android.data.SipAccount
 import org.zphone.android.data.formatDuration
 import org.zphone.android.data.normalizeSipUri
@@ -132,7 +137,7 @@ fun IncomingCallBanner(
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
-                text = if (call.remoteVideo) "Входящий видеозвонок" else "Входящий звонок",
+                text = I18n.tr(if (call.remoteVideo) "Входящий видеозвонок" else "Входящий звонок"),
                 fontWeight = FontWeight.Bold,
                 color = Color.White
             )
@@ -200,7 +205,7 @@ fun DialerScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = defAcc?.let { "${it.displayName.ifBlank { it.aor }} (${it.regState})" }
-                            ?: "Без SIP-сервера (прямые звонки по IP)",
+                            ?: I18n.tr("Без SIP-сервера (прямые звонки по IP)"),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -212,7 +217,7 @@ fun DialerScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Прямой IP: $localDirect",
+                        text = I18n.tr("Прямой IP: $localDirect"),
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace,
                         color = Color(0xFF9AA4B2)
@@ -346,7 +351,9 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
     var showTransfer by remember { mutableStateOf(false) }
     var showStats by remember { mutableStateOf(false) }
     var stats by remember { mutableStateOf<CallStatsUi?>(null) }
-    var elapsed by remember(call.callId) { mutableIntStateOf(call.durationSec) }
+    var elapsed by remember(call.callId) {
+        mutableIntStateOf(maxOf(call.durationSec, mgr.getCurrentCallDurationSec()))
+    }
     val remainingLimitSec by mgr.remainingCallLimitSec.collectAsState()
 
     LaunchedEffect(call.callId, call.state, showStats) {
@@ -354,20 +361,9 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
             if (showStats) {
                 stats = mgr.getCurrentCallStats()
             }
+            elapsed = maxOf(elapsed, mgr.getCurrentCallDurationSec())
             delay(1000)
-            elapsed += 1
-        }
-    }
-
-    var remoteTex by remember { mutableStateOf<TextureView?>(null) }
-    var previewTex by remember { mutableStateOf<TextureView?>(null) }
-
-    DisposableEffect(remoteTex, previewTex) {
-        if (remoteTex != null || previewTex != null) {
-            mgr.attachVideoViews(remoteTex, previewTex)
-        }
-        onDispose {
-            mgr.attachVideoViews(null, null)
+            elapsed = maxOf(elapsed + 1, mgr.getCurrentCallDurationSec())
         }
     }
 
@@ -377,15 +373,28 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
             .background(Color(0xFF0E1015))
     ) {
         if (call.hasVideo || call.remoteVideo) {
+            var remoteTex by remember { mutableStateOf<TextureView?>(null) }
+            var previewTex by remember { mutableStateOf<TextureView?>(null) }
+
+            DisposableEffect(remoteTex, previewTex) {
+                if (remoteTex != null || previewTex != null) {
+                    mgr.attachVideoViews(remoteTex, previewTex)
+                }
+                onDispose {
+                    mgr.attachVideoViews(null, null)
+                }
+            }
+
             AndroidView(
                 factory = { ctx -> TextureView(ctx).also { remoteTex = it } },
                 modifier = Modifier.fillMaxSize()
             )
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 130.dp)
-                    .size(110.dp, 150.dp)
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 104.dp, end = 12.dp)
+                    .size(108.dp, 148.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color.Black)
             ) {
@@ -408,67 +417,77 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                     fontSize = 15.sp,
                     color = Color(0xFFD0D7E2)
                 )
-                if (remainingLimitSec != null) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "Лимит Opus DRED: осталось $remainingLimitSec сек",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFFFD166)
-                    )
-                }
             }
         }
 
-        // Top ZRTP SAS Card
-        Card(
+        // Top ZRTP SAS Card (+ Opus DRED limit visible in both audio and video calls)
+        Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
                 .fillMaxWidth()
                 .padding(12.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = when {
-                    call.encryptionMode == "ZRTP" && call.sasVerified -> Color(0xDD1B5E3C)
-                    call.encryptionMode == "ZRTP" -> Color(0xDD6D4C00)
-                    call.encrypted -> Color(0xDD1B5E3C)
-                    else -> Color(0xCC22262F)
-                }
-            )
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = when {
+                        call.encryptionMode == "ZRTP" && call.sasVerified -> Color(0xDD1B5E3C)
+                        call.encryptionMode == "ZRTP" -> Color(0xDD6D4C00)
+                        call.encrypted -> Color(0xDD1B5E3C)
+                        else -> Color(0xCC22262F)
+                    }
+                )
             ) {
-                Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White)
-                Spacer(Modifier.width(8.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = when {
-                            call.encryptionMode == "ZRTP" && call.sasVerified -> "ZRTP подтверждён"
-                            call.encryptionMode == "ZRTP" -> "ZRTP — сверьте SAS"
-                            call.encrypted -> "Шифрование: ${call.encryptionMode}"
-                            else -> "Без шифрования"
-                        },
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
-                    )
-                    if (call.sasToken.isNotBlank()) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White)
+                    Spacer(Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "SAS: ${call.sasToken}",
+                            text = when {
+                                call.encryptionMode == "ZRTP" && call.sasVerified -> I18n.tr("ZRTP подтверждён")
+                                call.encryptionMode == "ZRTP" -> I18n.tr("ZRTP — сверьте SAS")
+                                call.encrypted -> I18n.tr("Шифрование: ${call.encryptionMode}")
+                                else -> I18n.tr("Без шифрования")
+                            },
                             color = Color.White,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 16.sp
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
                         )
+                        if (call.sasToken.isNotBlank()) {
+                            Text(
+                                text = "SAS: ${call.sasToken}",
+                                color = Color.White,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 16.sp
+                            )
+                        }
+                    }
+                    if (call.encryptionMode == "ZRTP" && call.sasToken.isNotBlank()) {
+                        TextButton(onClick = { mgr.setZrtpVerified(!call.sasVerified) }) {
+                            Text(I18n.tr(if (call.sasVerified) "Сбросить" else "Подтвердить"), color = Color.White)
+                        }
                     }
                 }
-                if (call.encryptionMode == "ZRTP" && call.sasToken.isNotBlank()) {
-                    TextButton(onClick = { mgr.setZrtpVerified(!call.sasVerified) }) {
-                        Text(if (call.sasVerified) "Сбросить" else "Подтвердить", color = Color.White)
-                    }
+            }
+            if (remainingLimitSec != null) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xDD5A4200))
+                ) {
+                    Text(
+                        I18n.tr("Лимит Opus DRED: осталось $remainingLimitSec сек"),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFFFD166)
+                    )
                 }
             }
         }
@@ -531,6 +550,7 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(44.dp),
+                                    contentPadding = PaddingValues(0.dp),
                                     shape = RoundedCornerShape(10.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = if (isLetter) Color(0xFF283449) else Color(0xFF252A34),
@@ -699,7 +719,8 @@ fun ChatScreen(mgr: SipCoreManager, initialPeer: String?, onClearInitial: () -> 
 
     LaunchedEffect(initialPeer) {
         if (!initialPeer.isNullOrBlank()) {
-            val defDom = mgr.accounts.value.firstOrNull { it.isDefault }?.domain ?: ""
+            val enabledAccs = mgr.accounts.value.filter { it.enabled }
+            val defDom = (enabledAccs.firstOrNull { it.isDefault } ?: enabledAccs.firstOrNull())?.domain ?: ""
             val norm = normalizeSipUri(initialPeer, defDom)
             activePeer = norm
             mgr.markRead(norm)
@@ -712,6 +733,14 @@ fun ChatScreen(mgr: SipCoreManager, initialPeer: String?, onClearInitial: () -> 
         var draft by remember { mutableStateOf("") }
         val msgs = remember(conversations, peer) { mgr.db.getMessages(peer) }
         val fmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+        val listState = rememberLazyListState()
+
+        LaunchedEffect(peer, msgs.size) {
+            mgr.markRead(peer)
+            if (msgs.isNotEmpty()) {
+                listState.animateScrollToItem(msgs.lastIndex)
+            }
+        }
 
         Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
             Row(
@@ -727,6 +756,7 @@ fun ChatScreen(mgr: SipCoreManager, initialPeer: String?, onClearInitial: () -> 
             }
             HorizontalDivider()
             LazyColumn(
+                state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -840,7 +870,8 @@ fun ChatScreen(mgr: SipCoreManager, initialPeer: String?, onClearInitial: () -> 
             confirmButton = {
                 Button(onClick = {
                     if (peerInput.isNotBlank()) {
-                        val defDom = mgr.accounts.value.firstOrNull { it.isDefault }?.domain ?: ""
+                        val enabledAccs = mgr.accounts.value.filter { it.enabled }
+                        val defDom = (enabledAccs.firstOrNull { it.isDefault } ?: enabledAccs.firstOrNull())?.domain ?: ""
                         activePeer = normalizeSipUri(peerInput.trim(), defDom)
                     }
                     showNewDialog = false
@@ -1046,7 +1077,27 @@ fun SettingsScreen(mgr: SipCoreManager) {
     var opusDynamicDred by remember { mutableStateOf(mgr.getOpusDynamicDred()) }
     var opusAutoLoss by remember { mutableStateOf(mgr.getOpusAutoLoss()) }
 
+    LaunchedEffect(Unit) {
+        mgr.refreshLicenseStatus()
+    }
+
     fun applyOpusSettings() {
+        val rawBr = opusBitrateText.toIntOrNull()
+        if (rawBr != null) {
+            opusBitrateKbps = if (rawBr <= 0) 0 else rawBr.coerceIn(6, 510)
+        }
+        val rawLoss = opusPacketLossText.toIntOrNull()
+        if (rawLoss != null) {
+            opusPacketLossPerc = rawLoss.coerceIn(0, 100)
+        }
+        val rawCplx = opusComplexityText.toIntOrNull()
+        if (rawCplx != null) {
+            opusComplexity = if (rawCplx <= 0) -1 else rawCplx.coerceIn(1, 10)
+        }
+        val rawDred = opusDredDurationText.toIntOrNull()
+        if (rawDred != null) {
+            opusDredDurationMs = rawDred.coerceIn(10, 1040)
+        }
         mgr.setOpusParams(
             bandwidthHz = opusBandwidth,
             useFec = opusFec,
@@ -1119,6 +1170,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         value = localPortText,
                         onValueChange = { localPortText = it.filter { ch -> ch.isDigit() } },
                         label = { Text(I18n.tr("Локальный SIP-порт (0 = авто)")) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
@@ -1225,6 +1277,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         value = uploadPtimeText,
                         onValueChange = { uploadPtimeText = it.filter { ch -> ch.isDigit() } },
                         label = { Text(I18n.tr("Upload (0=авто)"), fontSize = 12.sp) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
@@ -1232,6 +1285,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         value = downloadPtimeText,
                         onValueChange = { downloadPtimeText = it.filter { ch -> ch.isDigit() } },
                         label = { Text(I18n.tr("Download (0=авто)"), fontSize = 12.sp) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
@@ -1283,6 +1337,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         value = opusBitrateText,
                         onValueChange = { opusBitrateText = it.filter { ch -> ch.isDigit() }.take(3) },
                         label = { Text(I18n.tr("кбит/с (6–510, 0=авто)"), fontSize = 11.sp) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
@@ -1330,6 +1385,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         value = opusPacketLossText,
                         onValueChange = { opusPacketLossText = it.filter { ch -> ch.isDigit() }.take(3) },
                         label = { Text(I18n.tr("Потери % (0–100)"), fontSize = 11.sp) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
@@ -1337,6 +1393,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         value = opusComplexityText,
                         onValueChange = { opusComplexityText = it.filter { ch -> ch.isDigit() }.take(2) },
                         label = { Text(I18n.tr("Сложность (1–10)"), fontSize = 11.sp) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
@@ -1363,6 +1420,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         value = opusDredDurationText,
                         onValueChange = { opusDredDurationText = it.filter { ch -> ch.isDigit() }.take(4) },
                         label = { Text(I18n.tr("Глубина DRED, мс (10–1040)"), fontSize = 11.sp) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
@@ -1454,14 +1512,16 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(I18n.tr("DRED (usedred=1) • Премиум"), fontSize = 13.sp)
                         Text(
-                            when {
-                                !BuildConfig.OPUS_DRED_SUPPORTED ->
-                                    "Доступно только в сборке с libopus 1.6.1"
-                                licenseUnlocked ->
-                                    "Глубокое восстановление потерь (libopus 1.6.1) — активировано"
-                                else ->
-                                    "Премиум-функция (libopus 1.6.1). Без ключа активации на Opus ограничение ${BuildConfig.CALL_LIMIT_SEC} сек."
-                            },
+                            I18n.tr(
+                                when {
+                                    !BuildConfig.OPUS_DRED_SUPPORTED ->
+                                        "Доступно только в сборке с libopus 1.6.1"
+                                    licenseUnlocked ->
+                                        "Глубокое восстановление потерь (libopus 1.6.1) — активировано"
+                                    else ->
+                                        "Премиум-функция (libopus 1.6.1). Без ключа активации на Opus ограничение ${BuildConfig.CALL_LIMIT_SEC} сек."
+                                }
+                            ),
                             fontSize = 11.sp,
                             color = if (BuildConfig.OPUS_DRED_SUPPORTED && !licenseUnlocked) Color(0xFFFFD166) else Color(0xFF9AA4B2)
                         )
@@ -1574,7 +1634,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     }
                 }
                 if (updateStatus.isNotBlank()) {
-                    Text(updateStatus, fontSize = 12.sp, color = Color(0xFFD0D7E2))
+                    Text(I18n.tr(updateStatus), fontSize = 12.sp, color = Color(0xFFD0D7E2))
                 }
             }
         }
@@ -1587,11 +1647,15 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         Icon(Icons.Default.Lock, contentDescription = null, tint = if (licenseUnlocked) Color(0xFF33D17A) else Color(0xFFFFD166))
                         Text(I18n.tr("Активация ZPhone"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     }
+                    val expLbl = LicenseManager.getExpiryLabel(mgr.db)
+                    val expSuffix = if (expLbl.isNotBlank()) " (до $expLbl)" else ""
                     Text(
-                        if (licenseUnlocked)
-                            "Статус: Активировано (Opus DRED без ограничений)"
-                        else
-                            "Статус: Ограничение ${BuildConfig.CALL_LIMIT_SEC} сек при включённом Opus DRED (обычный Opus и другие кодеки без ограничений)",
+                        I18n.tr(
+                            if (licenseUnlocked)
+                                "Статус: Активировано$expSuffix (Opus DRED без ограничений)"
+                            else
+                                "Статус: Ограничение ${BuildConfig.CALL_LIMIT_SEC} сек при включённом Opus DRED (обычный Opus и другие кодеки без ограничений)"
+                        ),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (licenseUnlocked) Color(0xFF33D17A) else Color(0xFFFFD166)
@@ -1635,7 +1699,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         }
                         if (activationFeedback.isNotBlank()) {
                             Text(
-                                activationFeedback,
+                                I18n.tr(activationFeedback),
                                 fontSize = 12.sp,
                                 color = if (licenseUnlocked) Color(0xFF33D17A) else Color(0xFFE05252)
                             )
@@ -1705,7 +1769,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
 
         AlertDialog(
             onDismissRequest = { showAccountDialog = false },
-            title = { Text(if (orig != null) "Редактировать SIP-аккаунт" else "Новый SIP-аккаунт") },
+            title = { Text(I18n.tr(if (orig != null) "Редактировать SIP-аккаунт" else "Новый SIP-аккаунт")) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1720,6 +1784,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         value = port,
                         onValueChange = { port = it.filter { ch -> ch.isDigit() } },
                         label = { Text(I18n.tr("Порт (0 = DNS SRV)")) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true
                     )
                     Text(I18n.tr("Транспорт:"), fontSize = 12.sp, color = Color(0xFF9AA4B2))

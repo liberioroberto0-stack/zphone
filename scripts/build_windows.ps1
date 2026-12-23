@@ -38,7 +38,9 @@ Write-Host "=== Building zphone_engine.dll via CMake ==="
 $EngineBuild = Join-Path $Root "engine\build"
 $DredFlag = if ($env:ZPHONE_OPUS_DRED -eq "1") { "-DZPHONE_OPUS_DRED=ON" } else { "-DZPHONE_OPUS_DRED=OFF" }
 cmake -S (Join-Path $Root "engine") -B $EngineBuild -A x64 "-DLINPHONE_SDK_DIR=$SdkRoot" $DredFlag
+if ($LASTEXITCODE -ne 0) { throw "CMake configure failed ($LASTEXITCODE)" }
 cmake --build $EngineBuild --config Release
+if ($LASTEXITCODE -ne 0) { throw "CMake build failed ($LASTEXITCODE)" }
 
 $EngineDll = Join-Path $EngineBuild "Release\zphone_engine.dll"
 if (-not (Test-Path $EngineDll)) {
@@ -49,7 +51,9 @@ Copy-Item $EngineDll (Join-Path $Root "engine\zphone_engine.dll") -Force
 Write-Host "=== Packaging ZPhone.exe with PyInstaller ==="
 Push-Location $Root
 python -m pip install --upgrade pip
+if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed ($LASTEXITCODE)" }
 python -m pip install -r requirements-windows.txt
+if ($LASTEXITCODE -ne 0) { throw "pip install requirements-windows.txt failed ($LASTEXITCODE)" }
 
 python -m PyInstaller `
     --noconfirm `
@@ -57,10 +61,12 @@ python -m PyInstaller `
     --onedir `
     --windowed `
     --name ZPhone `
+    --hidden-import PySide6.QtSvg `
     --add-data "assets;assets" `
     --exclude-module gi `
     --exclude-module gtk `
     run.py
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed ($LASTEXITCODE)" }
 
 $AppDist = Join-Path $Root "dist\ZPhone"
 Copy-Item $EngineDll $AppDist -Force
@@ -94,6 +100,7 @@ if (-not $Iscc) {
 }
 if ($Iscc) {
     & $Iscc "/DMyAppVersion=$Version" (Join-Path $Root "packaging\windows\zphone.iss")
+    if ($LASTEXITCODE -ne 0) { throw "Inno Setup (iscc) failed ($LASTEXITCODE)" }
 } else {
     Write-Warning "Inno Setup (iscc) not found; skipping Setup.exe creation (portable ZIP is ready)."
 }
