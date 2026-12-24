@@ -250,6 +250,10 @@ class SettingsDialog(Adw.PreferencesWindow):
         auth_row = Adw.EntryRow(title="Auth ID (опционально)", text=acc.auth_user)
         pass_row = Adw.PasswordEntryRow(title="Пароль", text=acc.password)
         dom_row = Adw.EntryRow(title="SIP-домен / сервер (напр. sip.example.com)", text=acc.domain)
+        proxy_row = Adw.EntryRow(
+            title="SIP-прокси / Outbound Proxy (опц., напр. proxy.example.com:5060)",
+            text=acc.outbound_proxy,
+        )
         port_row = Adw.SpinRow.new_with_range(0, 65535, 1)
         port_row.set_title("Порт сервера")
         port_row.set_subtitle("0 — DNS SRV (если SRV нет, то 5060/5061)")
@@ -260,7 +264,7 @@ class SettingsDialog(Adw.PreferencesWindow):
         tr_idx = next((i for i, (c, _) in enumerate(TRANSPORT_OPTIONS) if c == acc.transport), 0)
         tr_row.set_selected(tr_idx)
 
-        for r in [disp_row, user_row, auth_row, pass_row, dom_row, tr_row, port_row]:
+        for r in [disp_row, user_row, auth_row, pass_row, dom_row, proxy_row, tr_row, port_row]:
             grp1.add(r)
         body.append(grp1)
 
@@ -275,10 +279,6 @@ class SettingsDialog(Adw.PreferencesWindow):
             subtitle="Запрещать незашифрованные звонки",
             active=acc.mandatory_encryption,
         )
-        proxy_row = Adw.EntryRow(
-            title="Outbound Proxy (опц., sip:proxy.example.com)",
-            text=acc.outbound_proxy,
-        )
         stun_row = Adw.EntryRow(
             title="STUN-сервер (напр. stun.l.google.com:19302)",
             text=acc.stun_server,
@@ -290,7 +290,7 @@ class SettingsDialog(Adw.PreferencesWindow):
         en_row = Adw.SwitchRow(title="Аккаунт включён", active=acc.enabled)
         def_row = Adw.SwitchRow(title="Использовать по умолчанию", active=acc.is_default)
 
-        for r in [enc_row, mand_row, proxy_row, stun_row, ice_row, exp_row, en_row, def_row]:
+        for r in [enc_row, mand_row, stun_row, ice_row, exp_row, en_row, def_row]:
             grp2.add(r)
         body.append(grp2)
 

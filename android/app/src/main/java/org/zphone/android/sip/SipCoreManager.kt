@@ -829,8 +829,23 @@ class SipCoreManager(private val appContext: Context) {
             params.expires = acc.expires.coerceAtLeast(60)
 
             if (acc.outboundProxy.isNotBlank()) {
-                val route = Factory.instance().createAddress(acc.outboundProxy)
+                val rawProxy = acc.outboundProxy.trim()
+                val proxyUri = if (rawProxy.startsWith("sip:", true) || rawProxy.startsWith("sips:", true)) {
+                    rawProxy
+                } else {
+                    "sip:$rawProxy"
+                }
+                val route = Factory.instance().createAddress(proxyUri)
                 if (route != null) {
+                    if (!proxyUri.contains("transport=", ignoreCase = true)) {
+                        route.setTransport(
+                            when (acc.transport) {
+                                0 -> TransportType.Udp
+                                1 -> TransportType.Tcp
+                                else -> TransportType.Tls
+                            }
+                        )
+                    }
                     params.setRoutesAddresses(arrayOf(route))
                     params.isOutboundProxyEnabled = true
                 }

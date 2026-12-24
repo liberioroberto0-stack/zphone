@@ -1172,9 +1172,9 @@ fun SettingsScreen(mgr: SipCoreManager) {
     var activationFeedback by remember { mutableStateOf("") }
     val currentVersion = remember {
         try {
-            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.31"
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.2.32"
         } catch (_: Exception) {
-            "1.2.31"
+            "1.2.32"
         }
     }
 
@@ -1847,6 +1847,7 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         singleLine = true
                     )
                     OutlinedTextField(value = domain, onValueChange = { domain = it }, label = { Text(I18n.tr("SIP-домен / сервер")) }, singleLine = true)
+                    OutlinedTextField(value = proxy, onValueChange = { proxy = it }, label = { Text(I18n.tr("SIP-прокси / Outbound Proxy (опц.)")) }, singleLine = true)
                     OutlinedTextField(
                         value = port,
                         onValueChange = { port = it.filter { ch -> ch.isDigit() } },
@@ -1881,7 +1882,6 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         Checkbox(checked = mandatoryEnc, onCheckedChange = { mandatoryEnc = it })
                         Text(I18n.tr("Обязательное шифрование"))
                     }
-                    OutlinedTextField(value = proxy, onValueChange = { proxy = it }, label = { Text(I18n.tr("Outbound Proxy (опц.)")) }, singleLine = true)
                     OutlinedTextField(value = stun, onValueChange = { stun = it }, label = { Text(I18n.tr("STUN-сервер (опц.)")) }, singleLine = true)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = ice, onCheckedChange = { ice = it })

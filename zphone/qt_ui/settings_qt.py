@@ -145,7 +145,7 @@ class AccountEditorDialog(QDialog):
         self.mand_cb.setChecked(self.acc.mandatory_encryption)
 
         self.proxy_edit = QLineEdit(self.acc.outbound_proxy)
-        self.proxy_edit.setPlaceholderText("sip:proxy.example.com (опционально)")
+        self.proxy_edit.setPlaceholderText("proxy.example.com:5060 (опционально)")
         self.stun_edit = QLineEdit(self.acc.stun_server)
         self.stun_edit.setPlaceholderText("stun.l.google.com:19302")
 
@@ -167,11 +167,11 @@ class AccountEditorDialog(QDialog):
         form.addRow("Auth ID (опц.):", self.auth_edit)
         form.addRow("Пароль:", self.pass_edit)
         form.addRow("SIP-домен / сервер:", self.dom_edit)
+        form.addRow("SIP-прокси (Outbound Proxy):", self.proxy_edit)
         form.addRow("Транспорт:", self.tr_combo)
         form.addRow("Порт (0 = DNS SRV):", self.port_spin)
         form.addRow("Шифрование медиа:", self.enc_combo)
         form.addRow("", self.mand_cb)
-        form.addRow("Outbound Proxy:", self.proxy_edit)
         form.addRow("STUN-сервер:", self.stun_edit)
         form.addRow("", self.ice_cb)
         form.addRow("Регистрация (сек):", self.exp_spin)

@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PKG_NAME="zphone"
-PKG_VERSION="1.2.31-1"
+PKG_VERSION="1.2.32-1"
 ARCH="$(dpkg --print-architecture)"
 DIST_DIR="$ROOT_DIR/dist"
 DEB_PATH="$DIST_DIR/${PKG_NAME}_${PKG_VERSION}_${ARCH}.deb"

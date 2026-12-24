@@ -850,9 +850,9 @@ ZPhoneEngine *zphone_engine_create(
 
     linphone_core_set_user_data(eng->core, eng);
 #ifdef _WIN32
-    linphone_core_set_user_agent(eng->core, "ZPhone-Windows", "1.2.31");
+    linphone_core_set_user_agent(eng->core, "ZPhone-Windows", "1.2.32");
 #else
-    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.2.31");
+    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.2.32");
 #endif
     linphone_core_enable_dns_srv(eng->core, TRUE);
     linphone_core_enable_echo_cancellation(eng->core, TRUE);
@@ -1070,13 +1070,32 @@ int zphone_engine_sync_account(
     linphone_account_params_set_expires(params, expires > 0 ? expires : 3600);
 
     if (outbound_proxy && outbound_proxy[0]) {
-        LinphoneAddress *route = linphone_factory_create_address(factory, outbound_proxy);
-        if (route) {
-            bctbx_list_t *routes = bctbx_list_append(NULL, route);
-            linphone_account_params_set_routes_addresses(params, routes);
-            linphone_account_params_set_outbound_proxy_enabled(params, TRUE);
-            bctbx_list_free(routes);
-            linphone_address_unref(route);
+        const char *p = outbound_proxy;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p) {
+            char proxy_buf[512];
+            int has_scheme = (
+                (p[0] == 's' || p[0] == 'S') &&
+                (p[1] == 'i' || p[1] == 'I') &&
+                (p[2] == 'p' || p[2] == 'P') &&
+                (p[3] == ':' || ((p[3] == 's' || p[3] == 'S') && p[4] == ':'))
+            );
+            if (has_scheme) {
+                snprintf(proxy_buf, sizeof(proxy_buf), "%s", p);
+            } else {
+                snprintf(proxy_buf, sizeof(proxy_buf), "sip:%s", p);
+            }
+            LinphoneAddress *route = linphone_factory_create_address(factory, proxy_buf);
+            if (route) {
+                if (!strstr(proxy_buf, "transport=") && !strstr(proxy_buf, "TRANSPORT=")) {
+                    linphone_address_set_transport(route, tr);
+                }
+                bctbx_list_t *routes = bctbx_list_append(NULL, route);
+                linphone_account_params_set_routes_addresses(params, routes);
+                linphone_account_params_set_outbound_proxy_enabled(params, TRUE);
+                bctbx_list_free(routes);
+                linphone_address_unref(route);
+            }
         }
     }
 

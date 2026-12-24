@@ -1,0 +1,2 @@
+• Moved SIP Proxy (Outbound Proxy) field directly below SIP Domain / Server across Linux, Windows, and Android
+• Automatically prepends sip: and applies selected account transport (UDP/TCP/TLS) to SIP proxy addresses so bare host:port works out of the box
