@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import os
 import sys
 import time
 from pathlib import Path
@@ -152,14 +153,60 @@ class WindowsSoundAlerts:
         self._ring_timer = QTimer()
         self._ring_timer.setInterval(2000)
         self._ring_timer.timeout.connect(self._beep_ring)
+        self._custom_ring_path: str = ""
+        self._playing_wav = False
+
+    def set_custom_ringtone(self, path: str) -> None:
+        self._custom_ring_path = path or ""
+
+    @staticmethod
+    def _find_default_ringtone() -> str:
+        candidates = []
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.append(os.path.join(meipass, "assets", "ringtone.wav"))
+        if getattr(sys, "frozen", False):
+            exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+            candidates.append(os.path.join(exe_dir, "assets", "ringtone.wav"))
+            candidates.append(os.path.join(exe_dir, "_internal", "assets", "ringtone.wav"))
+        base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        candidates.append(os.path.join(base_dir, "assets", "ringtone.wav"))
+        for p in candidates:
+            if os.path.isfile(p):
+                return p
+        return ""
 
     def start_ringing(self) -> None:
+        self.stop_ringing()
+        if winsound is not None:
+            ring_file = (
+                self._custom_ring_path
+                if (self._custom_ring_path and os.path.isfile(self._custom_ring_path)
+                    and self._custom_ring_path.lower().endswith(".wav"))
+                else self._find_default_ringtone()
+            )
+            if ring_file:
+                try:
+                    winsound.PlaySound(
+                        ring_file,
+                        winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_LOOP,
+                    )
+                    self._playing_wav = True
+                    return
+                except Exception:
+                    self._playing_wav = False
         self._beep_ring()
         if not self._ring_timer.isActive():
             self._ring_timer.start()
 
     def stop_ringing(self) -> None:
         self._ring_timer.stop()
+        if self._playing_wav and winsound is not None:
+            self._playing_wav = False
+            try:
+                winsound.PlaySound(None, winsound.SND_PURGE)
+            except Exception:
+                pass
 
     def _beep_ring(self) -> None:
         if winsound is not None:
@@ -1033,6 +1080,7 @@ class ZPhoneQtWindow(QMainWindow):
 
     def _on_incoming_call(self, call: ActiveCall) -> None:
         if self.controller.storage.get_setting("notifications_enabled", "1") == "1":
+            self._sound.set_custom_ringtone(self.controller.storage.get_setting("ringtone_path", ""))
             self._sound.start_ringing()
             self.tray.showMessage(
                 tr("Входящий видеозвонок" if call.remote_video else "Входящий звонок"),

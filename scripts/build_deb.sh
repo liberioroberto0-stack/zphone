@@ -96,8 +96,10 @@ exec python3 -c 'import sys; from zphone.app import main; raise SystemExit(main(
 EOF
 chmod 0755 "$STAGE/usr/bin/zphone"
 
-# Desktop entry & icon
+# Desktop entry, icon & bundled ringtone
 install -m 0644 "$ROOT_DIR/assets/zphone.svg" "$STAGE/usr/share/icons/hicolor/scalable/apps/zphone.svg"
+mkdir -p "$STAGE/usr/share/zphone/assets"
+install -m 0644 "$ROOT_DIR/assets/ringtone.wav" "$STAGE/usr/share/zphone/assets/ringtone.wav"
 cat > "$STAGE/usr/share/applications/org.zphone.Softphone.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application

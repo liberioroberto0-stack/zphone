@@ -33,14 +33,33 @@ class SoundAlertPlayer:
     def set_custom_ringtone(self, path: str) -> None:
         self._custom_ring_path = path or ""
 
+    @staticmethod
+    def _find_default_ringtone() -> str:
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        candidates = [
+            os.path.join(base_dir, "assets", "ringtone.wav"),
+            "/usr/share/zphone/assets/ringtone.wav",
+            "/usr/lib/zphone/sdkshare/sounds/linphone/rings/oldphone-mono.wav",
+            "/usr/share/sounds/linphone/rings/oldphone-mono.wav",
+        ]
+        for p in candidates:
+            if os.path.isfile(p):
+                return p
+        return ""
+
     def start_ringing(self) -> None:
         if not HAS_GST:
             return
         self.stop_ringing()
 
-        if self._custom_ring_path and os.path.isfile(self._custom_ring_path):
+        ring_file = (
+            self._custom_ring_path
+            if (self._custom_ring_path and os.path.isfile(self._custom_ring_path))
+            else self._find_default_ringtone()
+        )
+        if ring_file:
             try:
-                uri = GLib.filename_to_uri(os.path.abspath(self._custom_ring_path))
+                uri = GLib.filename_to_uri(os.path.abspath(ring_file))
                 pipe = Gst.ElementFactory.make("playbin", "zphone-ring")
                 if pipe:
                     pipe.set_property("uri", uri)
