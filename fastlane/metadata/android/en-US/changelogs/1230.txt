@@ -1,0 +1,3 @@
+• Added built-in melodic incoming call ringtone (assets/ringtone.wav) on Linux and Windows instead of plain beeps
+• Fixed invisible parameter labels in Windows Settings → Codecs tab (QScrollArea dark theme styling)
+• Release v1.2.30 maintenance update

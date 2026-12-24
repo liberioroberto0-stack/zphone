@@ -19,10 +19,10 @@ android {
         applicationId = "org.zphone.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1229
-        versionName = "1.2.29"
+        versionCode = 1230
+        versionName = "1.2.30"
 
-        buildConfigField("String", "BUILD_DATE", "\"24.12.2026\"")
+        buildConfigField("String", "BUILD_DATE", "\"25.12.2026\"")
         buildConfigField("String", "APP_AUTHOR", "\"Halt\"")
         buildConfigField("boolean", "OPUS_DRED_SUPPORTED", if (useOpus161) "true" else "false")
         buildConfigField(

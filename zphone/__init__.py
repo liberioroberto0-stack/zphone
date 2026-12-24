@@ -1,7 +1,7 @@
 """ZPhone — modern cross-platform SIP/ZRTP audio & video softphone."""
 
-__version__ = "1.2.29"
-BUILD_DATE = "24.12.2026"
+__version__ = "1.2.30"
+BUILD_DATE = "25.12.2026"
 APP_AUTHOR = "Halt"
 APP_URL = "https://github.com/liberioroberto0-stack/zphone"
 APP_ID = "org.zphone.Softphone"
