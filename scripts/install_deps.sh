@@ -7,6 +7,7 @@ sudo apt install -y \
     build-essential \
     pkg-config \
     liblinphone-dev \
+    linphone-common \
     libmediastreamer-dev \
     libortp-dev \
     libbctoolbox-dev \

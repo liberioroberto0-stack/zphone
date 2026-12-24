@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import re
 import time
 from dataclasses import dataclass, field
@@ -28,15 +29,49 @@ ENC_LABELS = {
 }
 
 
+def _sip_address(raw: str) -> str:
+    value = (raw or "").strip()
+    match = re.search(r"<([^>]+)>", value)
+    return match.group(1).strip() if match else value
+
+
+def is_direct_sip_target(raw: str) -> bool:
+    address = re.sub(r"^sips?:", "", _sip_address(raw), flags=re.IGNORECASE)
+    host = re.split(r"[;?]", address.rsplit("@", 1)[-1], maxsplit=1)[0]
+    if host.startswith("["):
+        match = re.fullmatch(r"\[([^\]]+)\](?::[0-9]+)?", host)
+        if not match:
+            return False
+        host = match.group(1)
+    elif host.count(":") == 1:
+        host, port = host.rsplit(":", 1)
+        if not port.isdecimal():
+            return False
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def normalize_sip_target(raw: str, default_domain: str = "") -> str:
+    address = _sip_address(raw)
+    if re.match(r"^sips?:", address, re.IGNORECASE):
+        scheme, body = address.split(":", 1)
+        return f"{scheme.lower()}:{body}"
+    if address and ("@" in address or is_direct_sip_target(address)):
+        host, sep, params = address.partition(";")
+        if host.count(":") > 1 and not host.startswith("[") and "@" not in host:
+            return f"sip:[{host}]{sep}{params}"
+        return f"sip:{address}"
+    return normalize_sip_uri(address, default_domain)
+
+
 def normalize_sip_uri(raw: str, default_domain: str = "") -> str:
     """Normalize a SIP address or extension into a canonical sip:user@domain form."""
-    s = (raw or "").strip()
+    s = _sip_address(raw)
     if not s:
         return ""
-    # Strip angle brackets or display name: "Alice" <sip:alice@example.com;transport=tls>
-    m = re.search(r"<([^>]+)>", s)
-    if m:
-        s = m.group(1).strip()
     # Strip SIP URI parameters (;transport=..., ;tag=...)
     s = s.split(";", 1)[0].strip()
     if s.lower().startswith("sips:"):
@@ -44,7 +79,7 @@ def normalize_sip_uri(raw: str, default_domain: str = "") -> str:
     elif not s.lower().startswith("sip:"):
         if "@" in s:
             s = f"sip:{s}"
-        elif default_domain:
+        elif default_domain and not is_direct_sip_target(s):
             s = f"sip:{s}@{default_domain}"
         else:
             s = f"sip:{s}"

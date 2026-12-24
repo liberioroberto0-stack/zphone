@@ -206,7 +206,7 @@ class MainWindow(Adw.ApplicationWindow):
         # Subscriptions
         self.controller.subscribe("accounts_changed", self.refresh_account_header)
         self.controller.subscribe("calls_changed", self._on_calls_changed)
-        self.controller.subscribe("messages_changed", lambda _p: self.update_badges())
+        self.controller.subscribe("messages_changed", lambda _peer, _account: self.update_badges())
 
         self.connect("close-request", self._on_close_request)
 
@@ -217,8 +217,8 @@ class MainWindow(Adw.ApplicationWindow):
     def show_toast(self, message: str) -> None:
         self.toast_overlay.add_toast(Adw.Toast.new(tr(message)))
 
-    def start_call(self, target_uri: str, with_video: bool) -> None:
-        cid = self.controller.make_call(target_uri, with_video=with_video)
+    def start_call(self, target_uri: str, with_video: bool, account_id: Optional[int] = None) -> None:
+        cid = self.controller.make_call(target_uri, with_video=with_video, account_id=account_id)
         if cid > 0:
             self.view_stack.set_visible_child_name("call")
         else:

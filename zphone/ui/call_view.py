@@ -506,8 +506,11 @@ class CallView(Gtk.Box):
         call = self._selected_call()
         if not call:
             return
+        was_recording = call.is_recording
         rec = self.controller.toggle_recording(call.call_id)
-        if rec:
+        if rec == was_recording:
+            self.on_toast(tr("Не удалось остановить запись" if rec else "Не удалось начать запись"))
+        elif rec:
             self.on_toast(tr(f"Запись начата: {call.recording_path}"))
         else:
             self.on_toast(tr("Запись остановлена"))

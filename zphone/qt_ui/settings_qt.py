@@ -1039,7 +1039,7 @@ class SettingsDialogQt(QDialog):
         mand = self.mand_enc.isChecked()
         self.controller.storage.set_setting("default_encryption", str(enc))
         self.controller.storage.set_setting("mandatory_encryption", "1" if mand else "0")
-        self.controller.engine.set_media_encryption(enc, mand)
+        self.controller.apply_default_encryption()
 
     def _save_nat(self) -> None:
         stun = self.stun_global.text().strip()

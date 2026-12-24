@@ -60,7 +60,8 @@ data class ChatMsg(
     val body: String,
     val timestamp: Long,
     val status: String = "received",
-    val isRead: Boolean = false
+    val isRead: Boolean = false,
+    val accountId: Long = 0L
 )
 
 data class ConversationItem(
@@ -68,8 +69,11 @@ data class ConversationItem(
     val peerName: String,
     val lastBody: String,
     val lastTimestamp: Long,
-    val unreadCount: Int
+    val unreadCount: Int,
+    val accountId: Long
 )
+
+data class ConversationAddress(val peerUri: String, val accountId: Long)
 
 data class CodecItem(
     val mime: String,
@@ -140,6 +144,15 @@ fun normalizeSipUri(raw: String, defaultDomain: String = ""): String {
         else -> "sip:$s"
     }
     return s
+}
+
+fun normalizeSipTarget(raw: String, defaultDomain: String = ""): String {
+    val value = raw.trim().substringAfter('<').substringBefore('>').trim()
+    return if (value.startsWith("sip:", true) || value.startsWith("sips:", true)) {
+        value.substringBefore(':').lowercase() + ":" + value.substringAfter(':')
+    } else {
+        normalizeSipUri(value, defaultDomain)
+    }
 }
 
 private val IP_OR_HOST_PORT_REGEX = Regex("""^(\d{1,3}\.){3}\d{1,3}(:\d+)?$""")

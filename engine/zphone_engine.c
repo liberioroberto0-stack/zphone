@@ -319,6 +319,7 @@ struct ZPhoneEngine {
     CallSlot         calls[MAX_CALLS];
     int              next_call_id;
     int              next_msg_id;
+    unsigned int     next_record_id;
     int              started;
 };
 
@@ -403,6 +404,7 @@ static AccountSlot *find_account_slot(ZPhoneEngine *eng, int account_id) {
 
 static int find_account_id_for_address(ZPhoneEngine *eng, const LinphoneAddress *addr) {
     if (!addr) return 0;
+    int match = 0;
     const char *u = linphone_address_get_username(addr);
     const char *d = linphone_address_get_domain(addr);
     for (int i = 0; i < MAX_ACCOUNTS; i++) {
@@ -413,14 +415,11 @@ static int find_account_id_for_address(ZPhoneEngine *eng, const LinphoneAddress 
         const char *au = linphone_address_get_username(id_addr);
         const char *ad = linphone_address_get_domain(id_addr);
         if (u && au && d && ad && strcmp(u, au) == 0 && strcmp(d, ad) == 0) {
-            return eng->accounts[i].account_id;
+            if (match) return 0;
+            match = eng->accounts[i].account_id;
         }
     }
-    LinphoneAccount *def = linphone_core_get_default_account(eng->core);
-    if (def) {
-        return (int)(intptr_t)linphone_account_get_user_data(def);
-    }
-    return 0;
+    return match;
 }
 
 static CallSlot *find_call_slot_by_id(ZPhoneEngine *eng, int call_id) {
@@ -448,11 +447,17 @@ static CallSlot *find_or_register_call(ZPhoneEngine *eng, LinphoneCall *call, in
             eng->calls[i].account_id = account_id_hint;
             eng->calls[i].record_path[0] = '\0';
             if (account_id_hint == 0) {
-                const LinphoneCallLog *clog = linphone_call_get_call_log(call);
-                const LinphoneAddress *local_addr = clog
-                    ? linphone_call_log_get_local_address(clog)
-                    : linphone_call_get_to_address(call);
-                eng->calls[i].account_id = find_account_id_for_address(eng, local_addr);
+                const LinphoneCallParams *params = linphone_call_get_params(call);
+                LinphoneAccount *account = params ? linphone_call_params_get_account(params) : NULL;
+                if (account) {
+                    eng->calls[i].account_id = (int)(intptr_t)linphone_account_get_user_data(account);
+                } else {
+                    const LinphoneCallLog *clog = linphone_call_get_call_log(call);
+                    const LinphoneAddress *local_addr = clog
+                        ? linphone_call_log_get_local_address(clog)
+                        : linphone_call_get_to_address(call);
+                    eng->calls[i].account_id = find_account_id_for_address(eng, local_addr);
+                }
             }
             return &eng->calls[i];
         }
@@ -785,6 +790,9 @@ ZPhoneEngine *zphone_engine_create(
     }
 
     LinphoneFactory *factory = linphone_factory_get();
+    if (eng->config_dir[0]) {
+        linphone_factory_set_data_dir(factory, eng->config_dir);
+    }
 #ifdef _WIN32
     {
         HMODULE hm = NULL;
@@ -814,9 +822,16 @@ ZPhoneEngine *zphone_engine_create(
         }
     }
 #else
-    if (access("/usr/share/belr/grammars/vcard_grammar", R_OK) == 0) {
-        linphone_factory_set_top_resources_dir(factory, "/usr/share");
+    const char *resources = getenv("ZPHONE_SDK_RESOURCES");
+    if (!resources || !resources[0]) resources = "/usr/share";
+    char grammar_path[1024];
+    int grammar_len = snprintf(grammar_path, sizeof(grammar_path), "%s/belr/grammars/vcard_grammar", resources);
+    if (grammar_len < 0 || (size_t)grammar_len >= sizeof(grammar_path) || access(grammar_path, R_OK) != 0) {
+        fprintf(stderr, "ZPhone: could not read vcard_grammar in %s\n", resources);
+        free(eng);
+        return NULL;
     }
+    linphone_factory_set_top_resources_dir(factory, resources);
 #endif
     eng->core = linphone_factory_create_core_3(
         factory,
@@ -1120,20 +1135,24 @@ void zphone_engine_refresh_registers(ZPhoneEngine *engine) {
 }
 
 static void prepare_default_record_path(ZPhoneEngine *engine, char *buf, size_t sz) {
-    time_t now = time(NULL);
+    struct timespec timestamp = {0};
+    timespec_get(&timestamp, TIME_UTC);
+    time_t now = timestamp.tv_sec;
     struct tm tm_now;
     zphone_localtime(&now, &tm_now);
     const char *dir = engine->recordings_dir[0] ? engine->recordings_dir : ".";
     snprintf(
         buf, sz,
-        "%.420s/call_%04d%02d%02d_%02d%02d%02d.mkv",
+        "%.420s/call_%04d%02d%02d_%02d%02d%02d_%09ld_%u.mkv",
         dir,
         (tm_now.tm_year + 1900) % 10000,
         (tm_now.tm_mon + 1) % 100,
         tm_now.tm_mday % 100,
         tm_now.tm_hour % 100,
         tm_now.tm_min % 100,
-        tm_now.tm_sec % 100
+        tm_now.tm_sec % 100,
+        timestamp.tv_nsec,
+        ++engine->next_record_id
     );
 }
 
@@ -1144,17 +1163,27 @@ int zphone_engine_call(
     int with_video,
     int encryption
 ) {
+    int mandatory = engine && engine->core && linphone_core_is_media_encryption_mandatory(engine->core);
+    return zphone_engine_call_v2(engine, account_id, target_uri, with_video, encryption, mandatory);
+}
+
+int zphone_engine_call_v2(
+    ZPhoneEngine *engine,
+    int account_id,
+    const char *target_uri,
+    int with_video,
+    int encryption,
+    int mandatory
+) {
     if (!engine || !engine->core || !target_uri || !target_uri[0]) return -1;
 
     AccountSlot *aslot = (account_id > 0) ? find_account_slot(engine, account_id) : NULL;
-    if (aslot) {
-        linphone_core_set_default_account(engine->core, aslot->account);
-    }
+    if (account_id > 0 && !aslot) return -1;
 
     LinphoneAddress *addr = linphone_core_create_address(engine->core, target_uri);
     if (!addr) {
         /* Try interpreting bare extension/username using default account's domain */
-        LinphoneAccount *acc = aslot ? aslot->account : linphone_core_get_default_account(engine->core);
+        LinphoneAccount *acc = aslot ? aslot->account : NULL;
         const LinphoneAccountParams *ap = acc ? linphone_account_get_params(acc) : NULL;
         const LinphoneAddress *id_addr = ap ? linphone_account_params_get_identity_address(ap) : NULL;
         const char *dom = id_addr ? linphone_address_get_domain(id_addr) : NULL;
@@ -1166,14 +1195,30 @@ int zphone_engine_call(
     }
     if (!addr) return -2;
 
+    LinphoneAccount *saved_default = aslot ? NULL : linphone_core_get_default_account(engine->core);
+    if (saved_default) {
+        linphone_account_ref(saved_default);
+        linphone_core_set_default_account(engine->core, NULL);
+    }
     LinphoneCallParams *params = linphone_core_create_call_params(engine->core, NULL);
+    if (!params) {
+        if (saved_default) {
+            linphone_core_set_default_account(engine->core, saved_default);
+            linphone_account_unref(saved_default);
+        }
+        linphone_address_unref(addr);
+        return -3;
+    }
     linphone_call_params_enable_audio(params, TRUE);
     linphone_call_params_enable_video(params, with_video ? TRUE : FALSE);
     if (encryption >= 0) {
         linphone_call_params_set_media_encryption(params, int_to_enc(encryption));
     }
+    linphone_call_params_enable_mandatory_media_encryption(params, mandatory ? TRUE : FALSE);
     if (aslot) {
         linphone_call_params_set_account(params, aslot->account);
+    } else {
+        linphone_call_params_set_from_header(params, linphone_core_get_primary_contact(engine->core));
     }
     {
         const LinphoneAudioDevice *def_in = linphone_core_get_default_input_audio_device(engine->core);
@@ -1187,6 +1232,10 @@ int zphone_engine_call(
     linphone_call_params_set_record_file(params, rec_path);
 
     LinphoneCall *call = linphone_core_invite_address_with_params(engine->core, addr, params);
+    if (saved_default) {
+        linphone_core_set_default_account(engine->core, saved_default);
+        linphone_account_unref(saved_default);
+    }
     linphone_call_params_unref(params);
     linphone_address_unref(addr);
 
@@ -1206,6 +1255,11 @@ int zphone_engine_call(
 }
 
 int zphone_engine_accept_call(ZPhoneEngine *engine, int call_id, int with_video) {
+    int mandatory = engine && engine->core && linphone_core_is_media_encryption_mandatory(engine->core);
+    return zphone_engine_accept_call_v2(engine, call_id, with_video, -1, mandatory);
+}
+
+int zphone_engine_accept_call_v2(ZPhoneEngine *engine, int call_id, int with_video, int encryption, int mandatory) {
     if (!engine || !engine->core) return -1;
     CallSlot *slot = find_call_slot_by_id(engine, call_id);
     if (!slot || !slot->call) return -1;
@@ -1213,8 +1267,13 @@ int zphone_engine_accept_call(ZPhoneEngine *engine, int call_id, int with_video)
     linphone_core_stop_ringing(engine->core);
 
     LinphoneCallParams *params = linphone_core_create_call_params(engine->core, slot->call);
+    if (!params) return -1;
     linphone_call_params_enable_audio(params, TRUE);
     linphone_call_params_enable_video(params, with_video ? TRUE : FALSE);
+    if (encryption >= 0) {
+        linphone_call_params_set_media_encryption(params, int_to_enc(encryption));
+    }
+    linphone_call_params_enable_mandatory_media_encryption(params, mandatory ? TRUE : FALSE);
     {
         const LinphoneAudioDevice *def_in = linphone_core_get_default_input_audio_device(engine->core);
         const LinphoneAudioDevice *def_out = linphone_core_get_default_output_audio_device(engine->core);
@@ -1312,18 +1371,12 @@ int zphone_engine_start_recording(ZPhoneEngine *engine, int call_id, const char 
     CallSlot *slot = find_call_slot_by_id(engine, call_id);
     if (!slot || !slot->call) return -1;
 
-    if (filepath && filepath[0] && strcmp(filepath, slot->record_path) != 0) {
-        if (!slot->record_path[0]) {
-            LinphoneCallParams *params = linphone_core_create_call_params(engine->core, slot->call);
-            linphone_call_params_set_record_file(params, filepath);
-            linphone_call_update(slot->call, params);
-            linphone_call_params_unref(params);
-            snprintf(slot->record_path, sizeof(slot->record_path), "%s", filepath);
-        }
-    }
+    if (!slot->record_path[0] || (filepath && filepath[0] && strcmp(filepath, slot->record_path) != 0)) return -2;
+    if (linphone_call_get_state(slot->call) != LinphoneCallStateStreamsRunning) return -3;
 
     linphone_call_start_recording(slot->call);
-    return 0;
+    /* Check the media recorder itself. CallParams.isRecording reflects the SDP recording state. */
+    return linphone_call_is_recording(slot->call) ? 0 : -4;
 }
 
 int zphone_engine_stop_recording(ZPhoneEngine *engine, int call_id) {
@@ -1331,7 +1384,7 @@ int zphone_engine_stop_recording(ZPhoneEngine *engine, int call_id) {
     CallSlot *slot = find_call_slot_by_id(engine, call_id);
     if (!slot || !slot->call) return -1;
     linphone_call_stop_recording(slot->call);
-    return 0;
+    return linphone_call_is_recording(slot->call) ? -2 : 0;
 }
 
 int zphone_engine_set_zrtp_verified(ZPhoneEngine *engine, int call_id, int verified) {
@@ -1369,9 +1422,11 @@ int zphone_engine_send_message(
     }
 
     AccountSlot *aslot = (account_id > 0) ? find_account_slot(engine, account_id) : NULL;
-    LinphoneAccount *acc = aslot ? aslot->account : linphone_core_get_default_account(engine->core);
+    if (account_id > 0 && !aslot) return -1;
+    LinphoneAccount *acc = aslot ? aslot->account : NULL;
     const LinphoneAccountParams *ap = acc ? linphone_account_get_params(acc) : NULL;
-    const LinphoneAddress *local_addr = ap ? linphone_account_params_get_identity_address(ap) : NULL;
+    LinphoneAddress *direct_addr = acc ? NULL : linphone_core_create_primary_contact_parsed(engine->core);
+    const LinphoneAddress *local_addr = ap ? linphone_account_params_get_identity_address(ap) : direct_addr;
 
     LinphoneAddress *peer = linphone_core_create_address(engine->core, peer_uri);
     if (!peer && local_addr) {
@@ -1382,7 +1437,16 @@ int zphone_engine_send_message(
             peer = linphone_core_create_address(engine->core, full);
         }
     }
-    if (!peer) return -2;
+    if (!peer) {
+        if (direct_addr) linphone_address_unref(direct_addr);
+        return -2;
+    }
+
+    LinphoneAccount *saved_default = acc ? NULL : linphone_core_get_default_account(engine->core);
+    if (saved_default) {
+        linphone_account_ref(saved_default);
+        linphone_core_set_default_account(engine->core, NULL);
+    }
 
     LinphoneChatRoomParams *cr_params = linphone_core_create_default_chat_room_params(engine->core);
     linphone_chat_room_params_set_backend(cr_params, LinphoneChatRoomBackendBasic);
@@ -1402,11 +1466,16 @@ int zphone_engine_send_message(
     bctbx_list_free(participants);
     linphone_chat_room_params_unref(cr_params);
     linphone_address_unref(peer);
+    if (direct_addr) linphone_address_unref(direct_addr);
 
-    if (!room) return -3;
-
-    LinphoneChatMessage *msg = linphone_chat_room_create_message_from_utf8(room, text);
-    if (!msg) return -4;
+    LinphoneChatMessage *msg = room ? linphone_chat_room_create_message_from_utf8(room, text) : NULL;
+    if (!msg) {
+        if (saved_default) {
+            linphone_core_set_default_account(engine->core, saved_default);
+            linphone_account_unref(saved_default);
+        }
+        return room ? -4 : -3;
+    }
 
     int msg_id = ++engine->next_msg_id;
     LinphoneFactory *factory = linphone_factory_get();
@@ -1425,6 +1494,10 @@ int zphone_engine_send_message(
     }
 
     linphone_chat_message_send(msg);
+    if (saved_default) {
+        linphone_core_set_default_account(engine->core, saved_default);
+        linphone_account_unref(saved_default);
+    }
     linphone_chat_message_unref(msg);
     return msg_id;
 }

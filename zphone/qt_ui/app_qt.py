@@ -189,6 +189,8 @@ class ZPhoneQtWindow(QMainWindow):
         self._updating_acc = False
         self._incoming_call_id: Optional[int] = None
         self._current_peer_uri: Optional[str] = None
+        self._current_account_id = 0
+        self._current_target = ""
         self._sound = WindowsSoundAlerts()
         self._force_quit = False
         self._cleaned_up = False
@@ -785,12 +787,14 @@ class ZPhoneQtWindow(QMainWindow):
             self._open_chat(uri.strip())
 
     def _open_chat(self, peer_uri: str) -> None:
-        acc = self.controller.storage.get_default_account()
-        norm = normalize_sip_uri(peer_uri, acc.domain if acc else "")
+        target, account_id = self.controller.conversation_target(peer_uri)
+        norm = normalize_sip_uri(target)
         if not norm:
             return
         self._current_peer_uri = norm
-        self.controller.storage.mark_conversation_read(norm)
+        self._current_account_id = account_id
+        self._current_target = target
+        self.controller.storage.mark_conversation_read(norm, account_id=account_id)
         self.tabs.setCurrentIndex(2)
         self._refresh_conversations()
         self._refresh_chat_thread()
@@ -801,21 +805,24 @@ class ZPhoneQtWindow(QMainWindow):
             return
         uri = cur.data(Qt.UserRole)
         if uri:
+            account_id = cur.data(Qt.UserRole + 1)
             self._current_peer_uri = uri
-            self.controller.storage.mark_conversation_read(uri)
+            self._current_account_id = account_id
+            self._current_target = uri
+            self.controller.storage.mark_conversation_read(uri, account_id=account_id)
             self._refresh_chat_thread()
             self._update_tab_badges()
 
-    def _on_messages_changed(self, peer_uri: str) -> None:
+    def _on_messages_changed(self, peer_uri: str, account_id: int) -> None:
         if (
             self._current_peer_uri
-            and peer_uri
+            and account_id == self._current_account_id
             and peer_uri.lower() == self._current_peer_uri.lower()
             and self.isVisible()
             and self.isActiveWindow()
             and self.tabs.currentIndex() == 2
         ):
-            self.controller.storage.mark_conversation_read(self._current_peer_uri)
+            self.controller.storage.mark_conversation_read(self._current_peer_uri, account_id=account_id)
         self._refresh_conversations()
         self._refresh_chat_thread()
         self._update_tab_badges()
@@ -825,10 +832,14 @@ class ZPhoneQtWindow(QMainWindow):
         self.conv_list.clear()
         for conv in self.controller.storage.list_conversations():
             badge = f" ({conv.unread_count})" if conv.unread_count else ""
-            it = QListWidgetItem(f"{conv.peer_name}{badge}\n{conv.last_body[:36]}")
+            account = self.controller.storage.get_account(conv.account_id)
+            name = f"{conv.peer_name} · {account.aor}" if account else conv.peer_name
+            it = QListWidgetItem(f"{name}{badge}\n{conv.last_body[:36]}")
             it.setData(Qt.UserRole, conv.peer_uri)
+            it.setData(Qt.UserRole + 1, conv.account_id)
             self.conv_list.addItem(it)
-            if self._current_peer_uri and conv.peer_uri.lower() == self._current_peer_uri.lower():
+            if (self._current_peer_uri and conv.account_id == self._current_account_id
+                    and conv.peer_uri.lower() == self._current_peer_uri.lower()):
                 self.conv_list.setCurrentItem(it)
         self.conv_list.blockSignals(False)
 
@@ -838,7 +849,7 @@ class ZPhoneQtWindow(QMainWindow):
             return
         name = self.controller.storage.resolve_name(self._current_peer_uri)
         self.chat_hdr.setText(f"{name} ({self._current_peer_uri})")
-        for m in self.controller.storage.get_messages(self._current_peer_uri):
+        for m in self.controller.storage.get_messages(self._current_peer_uri, account_id=self._current_account_id):
             ts = datetime.datetime.fromtimestamp(m.timestamp).strftime("%H:%M")
             prefix = "Вы" if m.direction == "out" else name
             it = QListWidgetItem(f"[{ts}] {prefix}: {m.body}")
@@ -853,8 +864,8 @@ class ZPhoneQtWindow(QMainWindow):
         text = self.msg_entry.text().strip()
         if not text:
             return
-        self.msg_entry.clear()
-        self.controller.send_sip_message(self._current_peer_uri, text)
+        if self.controller.send_sip_message(self._current_target, text, account_id=self._current_account_id):
+            self.msg_entry.clear()
 
     # =========================================================================
     # Tab 4: Call History

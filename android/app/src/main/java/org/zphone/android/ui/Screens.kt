@@ -105,11 +105,11 @@ import org.zphone.android.BuildConfig
 import org.zphone.android.data.ActiveCallUi
 import org.zphone.android.data.CallStatsUi
 import org.zphone.android.data.Contact
+import org.zphone.android.data.ConversationAddress
 import org.zphone.android.data.I18n
 import org.zphone.android.data.LicenseManager
 import org.zphone.android.data.SipAccount
 import org.zphone.android.data.formatDuration
-import org.zphone.android.data.normalizeSipUri
 import org.zphone.android.sip.SipCoreManager
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -714,29 +714,28 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
 @Composable
 fun ChatScreen(mgr: SipCoreManager, initialPeer: String?, onClearInitial: () -> Unit) {
     val conversations by mgr.conversations.collectAsState()
-    var activePeer by remember { mutableStateOf<String?>(null) }
+    val accounts by mgr.accounts.collectAsState()
+    var activeConversation by remember { mutableStateOf<ConversationAddress?>(null) }
     var showNewDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(initialPeer) {
         if (!initialPeer.isNullOrBlank()) {
-            val enabledAccs = mgr.accounts.value.filter { it.enabled }
-            val defDom = (enabledAccs.firstOrNull { it.isDefault } ?: enabledAccs.firstOrNull())?.domain ?: ""
-            val norm = normalizeSipUri(initialPeer, defDom)
-            activePeer = norm
-            mgr.markRead(norm)
+            activeConversation = mgr.conversationAddress(initialPeer)
             onClearInitial()
         }
     }
 
-    if (activePeer != null) {
-        val peer = activePeer!!
-        var draft by remember { mutableStateOf("") }
-        val msgs = remember(conversations, peer) { mgr.db.getMessages(peer) }
+    val chat = activeConversation
+    if (chat != null) {
+        val peer = chat.peerUri
+        val accountId = chat.accountId
+        var draft by remember(chat) { mutableStateOf("") }
+        val msgs = remember(conversations, chat) { mgr.db.getMessages(peer, accountId) }
         val fmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
         val listState = rememberLazyListState()
 
-        LaunchedEffect(peer, msgs.size) {
-            mgr.markRead(peer)
+        LaunchedEffect(chat, msgs.lastOrNull()?.id) {
+            mgr.markRead(peer, accountId)
             if (msgs.isNotEmpty()) {
                 listState.animateScrollToItem(msgs.lastIndex)
             }
@@ -748,9 +747,9 @@ fun ChatScreen(mgr: SipCoreManager, initialPeer: String?, onClearInitial: () -> 
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                TextButton(onClick = { activePeer = null }) { Text(I18n.tr("← Назад")) }
+                TextButton(onClick = { activeConversation = null }) { Text(I18n.tr("← Назад")) }
                 Text(mgr.db.resolveName(peer), fontWeight = FontWeight.Bold)
-                IconButton(onClick = { mgr.makeCall(peer, false) }) {
+                IconButton(onClick = { mgr.makeCall(peer, false, accountId) }) {
                     Icon(Icons.Default.Call, contentDescription = "Позвонить")
                 }
             }
@@ -794,8 +793,7 @@ fun ChatScreen(mgr: SipCoreManager, initialPeer: String?, onClearInitial: () -> 
                 )
                 Spacer(Modifier.width(6.dp))
                 IconButton(onClick = {
-                    if (draft.isNotBlank()) {
-                        mgr.sendSipMessage(peer, draft)
+                    if (draft.isNotBlank() && mgr.sendSipMessage(peer, draft, accountId)) {
                         draft = ""
                     }
                 }) {
@@ -826,8 +824,7 @@ fun ChatScreen(mgr: SipCoreManager, initialPeer: String?, onClearInitial: () -> 
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
-                            activePeer = c.peerUri
-                            mgr.markRead(c.peerUri)
+                            activeConversation = ConversationAddress(c.peerUri, c.accountId)
                         }
                 ) {
                     Row(
@@ -836,6 +833,9 @@ fun ChatScreen(mgr: SipCoreManager, initialPeer: String?, onClearInitial: () -> 
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(c.peerName, fontWeight = FontWeight.Bold)
+                            accounts.firstOrNull { it.id == c.accountId }?.let {
+                                Text(it.aor, fontSize = 12.sp)
+                            }
                             Text(c.lastBody, fontSize = 13.sp, color = Color(0xFF9AA4B2), maxLines = 1)
                         }
                         if (c.unreadCount > 0) {
@@ -870,9 +870,7 @@ fun ChatScreen(mgr: SipCoreManager, initialPeer: String?, onClearInitial: () -> 
             confirmButton = {
                 Button(onClick = {
                     if (peerInput.isNotBlank()) {
-                        val enabledAccs = mgr.accounts.value.filter { it.enabled }
-                        val defDom = (enabledAccs.firstOrNull { it.isDefault } ?: enabledAccs.firstOrNull())?.domain ?: ""
-                        activePeer = normalizeSipUri(peerInput.trim(), defDom)
+                        activeConversation = mgr.conversationAddress(peerInput.trim())
                     }
                     showNewDialog = false
                 }) { Text(I18n.tr("Открыть")) }

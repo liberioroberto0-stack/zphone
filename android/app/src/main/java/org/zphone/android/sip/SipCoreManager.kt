@@ -19,8 +19,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import org.linphone.core.Account
+import org.linphone.core.Address
 import org.linphone.core.AudioDevice
 import org.linphone.core.Call
+import org.linphone.core.CallParams
 import org.linphone.core.ChatMessage
 import org.linphone.core.ChatRoom
 import org.linphone.core.Core
@@ -37,6 +39,7 @@ import org.zphone.android.data.CallStatsUi
 import org.zphone.android.data.ChatMsg
 import org.zphone.android.data.CodecItem
 import org.zphone.android.data.Contact
+import org.zphone.android.data.ConversationAddress
 import org.zphone.android.data.ConversationItem
 import org.zphone.android.data.I18n
 import org.zphone.android.data.LicenseManager
@@ -44,6 +47,7 @@ import org.zphone.android.data.SipAccount
 import org.zphone.android.data.ZPhoneDb
 import org.zphone.android.data.extractDisplayFallback
 import org.zphone.android.data.normalizeSipUri
+import org.zphone.android.data.normalizeSipTarget
 import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -654,7 +658,8 @@ class SipCoreManager(private val appContext: Context) {
                     body = text,
                     timestamp = if (message.time > 0) message.time else System.currentTimeMillis() / 1000L,
                     status = "received",
-                    isRead = false
+                    isRead = false,
+                    accountId = accountIdForAddress(message.toAddress)
                 )
             )
             refreshMessagesFlow()
@@ -693,9 +698,8 @@ class SipCoreManager(private val appContext: Context) {
 
         // ZRTP secrets cache & default ZRTP encryption
         c.zrtpSecretsFile = File(appContext.filesDir, "zrtp_secrets.db").absolutePath
-        val enc = db.getSetting("default_encryption", "2").toIntOrNull() ?: 2
-        val mand = db.getSetting("mandatory_encryption", "0") == "1"
-        c.setMediaEncryption(intToMediaEncryption(enc))
+        val (enc, mand) = mediaPolicy(null)
+        c.setMediaEncryption(enc)
         c.isMediaEncryptionMandatory = mand
 
         // Video capture & display enabled; accept incoming video, don't force on audio calls
@@ -881,14 +885,50 @@ class SipCoreManager(private val appContext: Context) {
 
     private fun isDirectIpInput(raw: String): Boolean {
         val stripped = raw.trim()
+            .substringAfter('<').substringBefore('>').trim()
             .replace(Regex("^sips?:", RegexOption.IGNORE_CASE), "")
             .substringBefore(';')
         val hostPart = if (stripped.contains("@")) stripped.substringAfter("@") else stripped
         return org.zphone.android.data.isIpOrHostPort(hostPart)
     }
 
+    private fun accountIdForAddress(address: Address?): Long {
+        if (address == null) return 0L
+        return accountMap.entries.singleOrNull {
+            it.value.params.identityAddress?.weakEqual(address) == true
+        }?.key ?: 0L
+    }
+
+    fun conversationAddress(target: String, accountId: Long? = null): ConversationAddress {
+        val account = when {
+            accountId != null -> db.listAccounts().firstOrNull { it.id == accountId }
+            isDirectIpInput(target) -> null
+            else -> db.listAccounts().firstOrNull { it.enabled }
+        }
+        return ConversationAddress(normalizeSipTarget(target, account?.domain.orEmpty()), account?.id ?: 0L)
+    }
+
+    private fun mediaPolicy(account: SipAccount?): Pair<MediaEncryption, Boolean> {
+        val defaultMode = db.getSetting("default_encryption", "2").toIntOrNull() ?: 2
+        val mandatory = db.getSetting("mandatory_encryption", "0") == "1" || account?.mandatoryEncryption == true
+        val chosenMode = account?.encryption ?: defaultMode
+        val mode = if (mandatory && chosenMode == 0) defaultMode.takeIf { it != 0 } ?: 2 else chosenMode
+        return intToMediaEncryption(mode) to mandatory
+    }
+
+    private fun createPolicyParams(c: Core, encryption: MediaEncryption, mandatory: Boolean): CallParams? {
+        // The Java binding exposes the core flag. New call params snapshot it at construction.
+        val previous = c.isMediaEncryptionMandatory
+        return try {
+            c.isMediaEncryptionMandatory = mandatory
+            c.createCallParams(null)?.apply { mediaEncryption = encryption }
+        } finally {
+            c.isMediaEncryptionMandatory = previous
+        }
+    }
+
     // Calls (supports both SIP server and Direct IP calls without any account!)
-    fun makeCall(rawTarget: String, withVideo: Boolean): Boolean {
+    fun makeCall(rawTarget: String, withVideo: Boolean, accountId: Long? = null): Boolean {
         val c = core ?: return false
         c.isMicEnabled = true
         _lastCallStatus.value = ""
@@ -896,37 +936,22 @@ class SipCoreManager(private val appContext: Context) {
         val trimmed = rawTarget.trim()
         if (trimmed.isEmpty()) return false
 
-        val isDirectIp = isDirectIpInput(trimmed)
-        val enabledAccounts = db.listAccounts().filter { it.enabled }
-        val defAcc = enabledAccounts.firstOrNull { it.isDefault } ?: enabledAccounts.firstOrNull()
-        val defDomain = if (isDirectIp) "" else (defAcc?.domain ?: "")
-        val norm = normalizeSipUri(trimmed, defDomain)
-        if (norm.isBlank()) return false
-
-        val addr = Factory.instance().createAddress(norm) ?: c.interpretUrl(norm) ?: return false
-        val params = c.createCallParams(null) ?: return false
-        params.isAudioEnabled = true
-        params.isVideoEnabled = withVideo
-
-        if (!isDirectIp && defAcc != null) {
-            val lpAcc = accountMap[defAcc.id] ?: c.defaultAccount
-            if (lpAcc != null) {
-                params.account = lpAcc
-            }
-            params.mediaEncryption = intToMediaEncryption(defAcc.encryption)
-            return c.inviteAddressWithParams(addr, params) != null
-        } else {
-            val enc = db.getSetting("default_encryption", "2").toIntOrNull() ?: 2
-            params.mediaEncryption = intToMediaEncryption(enc)
-            // Temporarily clear defaultAccount so liblinphone sends INVITE directly to the IP
-            // instead of routing through the registered SIP server's outbound proxy.
-            val savedDefault = c.defaultAccount
-            return try {
-                c.defaultAccount = null
-                c.inviteAddressWithParams(addr, params) != null
-            } finally {
-                c.defaultAccount = savedDefault
-            }
+        val target = conversationAddress(trimmed, accountId)
+        val account = db.listAccounts().firstOrNull { it.id == target.accountId && it.enabled }
+        if ((accountId ?: target.accountId) != 0L && account == null) return false
+        val lpAccount = account?.let { accountMap[it.id] ?: return false }
+        val addr = Factory.instance().createAddress(target.peerUri) ?: return false
+        val (encryption, mandatory) = mediaPolicy(account)
+        val savedDefault = c.defaultAccount
+        return try {
+            if (lpAccount == null) c.defaultAccount = null
+            val params = createPolicyParams(c, encryption, mandatory) ?: return false
+            params.isAudioEnabled = true
+            params.isVideoEnabled = withVideo
+            if (lpAccount != null) params.account = lpAccount else params.fromHeader = c.primaryContact
+            c.inviteAddressWithParams(addr, params) != null
+        } finally {
+            if (lpAccount == null) c.defaultAccount = savedDefault
         }
     }
 
@@ -939,14 +964,20 @@ class SipCoreManager(private val appContext: Context) {
                 it.state == Call.State.PushIncomingReceived ||
                 it.state == Call.State.IncomingEarlyMedia
         } ?: return
-        c.isMicEnabled = true
-        speakerRequested = false
-        onCallActiveChanged?.invoke(true)
-        acquireCallAudioFocus(forCommunication = true)
-        val params = c.createCallParams(call) ?: return
+        val callAccount = call.params.account
+        val accountId = accountMap.entries.firstOrNull { it.value == callAccount }?.key
+            ?: accountIdForAddress(call.callLog.localAddress)
+        val account = db.listAccounts().firstOrNull { it.id == accountId }
+        val (encryption, mandatory) = mediaPolicy(account)
+        val params = (if (mandatory) createPolicyParams(c, encryption, true) else c.createCallParams(call)) ?: return
+        if (mandatory) accountMap[accountId]?.let { params.account = it }
         params.isAudioEnabled = true
         params.isVideoEnabled = withVideo
-        call.acceptWithParams(params)
+        c.isMicEnabled = true
+        speakerRequested = false
+        if (call.acceptWithParams(params) != 0) return
+        onCallActiveChanged?.invoke(true)
+        acquireCallAudioFocus(forCommunication = true)
         routeAudioForCall(call, toSpeaker = false)
     }
 
@@ -1043,16 +1074,15 @@ class SipCoreManager(private val appContext: Context) {
     }
 
     // SIP MESSAGE (works with SIP server AND direct IP even while SIP account is active!)
-    fun sendSipMessage(rawPeer: String, text: String): Boolean {
+    fun sendSipMessage(rawPeer: String, text: String, accountId: Long? = null): Boolean {
         val body = text.trim()
         if (body.isEmpty()) return false
         val c = core ?: return false
-        val isDirectIp = isDirectIpInput(rawPeer)
-        val enabledAccounts = db.listAccounts().filter { it.enabled }
-        val defAcc = enabledAccounts.firstOrNull { it.isDefault } ?: enabledAccounts.firstOrNull()
-        val defDomain = if (isDirectIp) "" else (defAcc?.domain ?: "")
-        val norm = normalizeSipUri(rawPeer, defDomain)
-        val peerAddr = Factory.instance().createAddress(norm) ?: c.interpretUrl(norm) ?: return false
+        val target = conversationAddress(rawPeer, accountId)
+        if (accountId != null && accountId != target.accountId) return false
+        val direct = target.accountId == 0L
+        val lpAccount = if (direct) null else accountMap[target.accountId] ?: return false
+        val peerAddr = Factory.instance().createAddress(target.peerUri) ?: return false
 
         val crParams = c.createDefaultChatRoomParams()
         crParams.backend = ChatRoom.Backend.Basic
@@ -1061,11 +1091,11 @@ class SipCoreManager(private val appContext: Context) {
 
         val savedDefault = c.defaultAccount
         val sent = try {
-            val localAddr = if (isDirectIp) {
+            val localAddr = if (direct) {
                 c.defaultAccount = null
-                null
+                c.createPrimaryContactParsed()
             } else {
-                c.defaultAccount?.params?.identityAddress
+                lpAccount?.params?.identityAddress ?: return false
             }
             val room = c.searchChatRoom(crParams, localAddr, peerAddr, emptyArray())
                 ?: c.createChatRoom(crParams, localAddr, arrayOf(peerAddr))
@@ -1074,26 +1104,27 @@ class SipCoreManager(private val appContext: Context) {
             msg.send()
             true
         } finally {
-            if (isDirectIp) c.defaultAccount = savedDefault
+            if (direct) c.defaultAccount = savedDefault
         }
         if (!sent) return false
         db.addMessage(
             ChatMsg(
-                peerUri = norm,
-                peerName = db.resolveName(norm),
+                peerUri = target.peerUri,
+                peerName = db.resolveName(target.peerUri),
                 direction = "out",
                 body = body,
                 timestamp = System.currentTimeMillis() / 1000L,
                 status = "delivered",
-                isRead = true
+                isRead = true,
+                accountId = target.accountId
             )
         )
         refreshMessagesFlow()
         return true
     }
 
-    fun markRead(peerUri: String) {
-        db.markConversationRead(peerUri)
+    fun markRead(peerUri: String, accountId: Long) {
+        db.markConversationRead(peerUri, accountId)
         refreshMessagesFlow()
     }
 
@@ -1327,8 +1358,9 @@ class SipCoreManager(private val appContext: Context) {
     fun setDefaultEncryption(enc: Int, mandatory: Boolean) {
         db.setSetting("default_encryption", enc.toString())
         db.setSetting("mandatory_encryption", if (mandatory) "1" else "0")
-        core?.setMediaEncryption(intToMediaEncryption(enc))
-        core?.isMediaEncryptionMandatory = mandatory
+        val (mode, required) = mediaPolicy(null)
+        core?.setMediaEncryption(mode)
+        core?.isMediaEncryptionMandatory = required
     }
 
     private fun intToMediaEncryption(v: Int): MediaEncryption = when (v) {

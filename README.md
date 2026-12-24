@@ -113,7 +113,7 @@ rm -rf ~/.local/share/zphone
 - **`ZPhone-*-win64-setup.exe`** — стандартный установщик с ярлыками и полным удалением через «Приложения и возможности».
 - **`ZPhone-*-win64-portable.zip`** — портативная версия (распаковать и запустить `ZPhone.exe`).
 
-### Android 8.0+ (API 26+, `arm64-v8a` / `armeabi-v7a`)
+### Android 8.0+ (API 26+, `arm64-v8a`)
 
 1. Скачайте **`ZPhone-*-android.apk`** со страницы [Releases](https://github.com/liberioroberto0-stack/zphone/releases) и установите на телефон.
 2. Выдайте разрешения (микрофон, камера, уведомления).

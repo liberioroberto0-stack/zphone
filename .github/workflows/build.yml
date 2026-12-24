@@ -69,6 +69,18 @@ jobs:
           chmod +x scripts/build_deb.sh
           ./scripts/build_deb.sh
 
+      - name: Verify that the installed Linux engine starts
+        run: |
+          docker run --rm -v "$PWD/dist:/packages:ro" ubuntu:24.04 bash -euc '
+            apt-get update
+            apt-get install -y --no-install-recommends /packages/zphone_*_amd64.deb
+            if [ -d /usr/lib/zphone/sdkshare ]; then
+              export ZPHONE_SDK_RESOURCES=/usr/lib/zphone/sdkshare
+            fi
+            LD_LIBRARY_PATH=/usr/lib/zphone/sdklib PYTHONPATH=/usr/share/zphone python3 -c \
+              "from pathlib import Path; from tempfile import TemporaryDirectory; from zphone.engine_bridge import PhoneController; from zphone.storage import Storage; tmp = TemporaryDirectory(); db = Storage(Path(tmp.name) / \"smoke.db\"); db.set_setting(\"update_check_enabled\", \"0\"); controller = PhoneController(db); assert not controller.is_demo, controller.engine_error; controller.start(); controller.stop(); db.close()"
+          '
+
       - name: Upload Linux .deb artifact
         uses: actions/upload-artifact@v4
         with:

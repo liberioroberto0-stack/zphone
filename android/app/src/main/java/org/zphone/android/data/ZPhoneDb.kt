@@ -5,7 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class ZPhoneDb(context: Context) : SQLiteOpenHelper(context, "zphone.db", null, 1) {
+class ZPhoneDb(context: Context) : SQLiteOpenHelper(context, "zphone.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -61,6 +61,7 @@ class ZPhoneDb(context: Context) : SQLiteOpenHelper(context, "zphone.db", null, 
             """
             CREATE TABLE messages (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id INTEGER NOT NULL DEFAULT 0,
                 peer_uri TEXT NOT NULL,
                 peer_name TEXT NOT NULL DEFAULT '',
                 direction TEXT NOT NULL,
@@ -71,6 +72,7 @@ class ZPhoneDb(context: Context) : SQLiteOpenHelper(context, "zphone.db", null, 
             )
             """.trimIndent()
         )
+        db.execSQL("CREATE INDEX idx_messages_account_peer ON messages(account_id, LOWER(peer_uri), timestamp)")
         db.execSQL(
             """
             CREATE TABLE settings (
@@ -82,7 +84,10 @@ class ZPhoneDb(context: Context) : SQLiteOpenHelper(context, "zphone.db", null, 
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Initial version
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE messages ADD COLUMN account_id INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("CREATE INDEX idx_messages_account_peer ON messages(account_id, LOWER(peer_uri), timestamp)")
+        }
     }
 
     // Settings
@@ -274,6 +279,7 @@ class ZPhoneDb(context: Context) : SQLiteOpenHelper(context, "zphone.db", null, 
     fun addMessage(msg: ChatMsg): ChatMsg {
         val norm = normalizeSipUri(msg.peerUri)
         val cv = ContentValues().apply {
+            put("account_id", msg.accountId)
             put("peer_uri", norm)
             put("peer_name", msg.peerName.ifBlank { resolveName(norm) })
             put("direction", msg.direction)
@@ -289,10 +295,12 @@ class ZPhoneDb(context: Context) : SQLiteOpenHelper(context, "zphone.db", null, 
     fun listConversations(): List<ConversationItem> {
         val out = mutableListOf<ConversationItem>()
         val sql = """
-            SELECT m.peer_uri, m.peer_name, m.body, m.timestamp,
-                   (SELECT COUNT(*) FROM messages u WHERE u.peer_uri = m.peer_uri AND u.direction = 'in' AND u.is_read = 0) AS unread
+            SELECT m.peer_uri, m.peer_name, m.body, m.timestamp, m.account_id,
+                   (SELECT COUNT(*) FROM messages u
+                    WHERE u.account_id = m.account_id AND LOWER(u.peer_uri) = LOWER(m.peer_uri)
+                    AND u.direction = 'in' AND u.is_read = 0) AS unread
             FROM messages m
-            INNER JOIN (SELECT peer_uri, MAX(id) AS max_id FROM messages GROUP BY peer_uri) latest
+            INNER JOIN (SELECT MAX(id) AS max_id FROM messages GROUP BY account_id, LOWER(peer_uri)) latest
               ON m.id = latest.max_id
             ORDER BY m.timestamp DESC
         """.trimIndent()
@@ -305,7 +313,8 @@ class ZPhoneDb(context: Context) : SQLiteOpenHelper(context, "zphone.db", null, 
                         peerName = resolveName(uri, c.getString(1)),
                         lastBody = c.getString(2),
                         lastTimestamp = c.getLong(3),
-                        unreadCount = c.getInt(4)
+                        accountId = c.getLong(4),
+                        unreadCount = c.getInt(5)
                     )
                 )
             }
@@ -313,12 +322,12 @@ class ZPhoneDb(context: Context) : SQLiteOpenHelper(context, "zphone.db", null, 
         return out
     }
 
-    fun getMessages(peerUri: String): List<ChatMsg> {
+    fun getMessages(peerUri: String, accountId: Long): List<ChatMsg> {
         val norm = normalizeSipUri(peerUri)
         val out = mutableListOf<ChatMsg>()
         readableDatabase.rawQuery(
-            "SELECT * FROM messages WHERE LOWER(peer_uri) = LOWER(?) ORDER BY timestamp ASC, id ASC",
-            arrayOf(norm)
+            "SELECT * FROM messages WHERE account_id = ? AND LOWER(peer_uri) = LOWER(?) ORDER BY timestamp ASC, id ASC",
+            arrayOf(accountId.toString(), norm)
         ).use { c ->
             while (c.moveToNext()) {
                 out.add(
@@ -330,7 +339,8 @@ class ZPhoneDb(context: Context) : SQLiteOpenHelper(context, "zphone.db", null, 
                         body = c.getString(c.getColumnIndexOrThrow("body")),
                         timestamp = c.getLong(c.getColumnIndexOrThrow("timestamp")),
                         status = c.getString(c.getColumnIndexOrThrow("status")),
-                        isRead = c.getInt(c.getColumnIndexOrThrow("is_read")) != 0
+                        isRead = c.getInt(c.getColumnIndexOrThrow("is_read")) != 0,
+                        accountId = c.getLong(c.getColumnIndexOrThrow("account_id"))
                     )
                 )
             }
@@ -338,10 +348,13 @@ class ZPhoneDb(context: Context) : SQLiteOpenHelper(context, "zphone.db", null, 
         return out
     }
 
-    fun markConversationRead(peerUri: String) {
+    fun markConversationRead(peerUri: String, accountId: Long) {
         val norm = normalizeSipUri(peerUri)
         val cv = ContentValues().apply { put("is_read", 1) }
-        writableDatabase.update("messages", cv, "LOWER(peer_uri) = LOWER(?) AND direction = 'in'", arrayOf(norm))
+        writableDatabase.update(
+            "messages", cv, "account_id = ? AND LOWER(peer_uri) = LOWER(?) AND direction = 'in'",
+            arrayOf(accountId.toString(), norm)
+        )
     }
 
     fun totalUnread(): Int {

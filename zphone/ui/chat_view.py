@@ -28,7 +28,7 @@ class ChatView(Gtk.Box):
     def __init__(
         self,
         controller: PhoneController,
-        on_start_call: Callable[[str, bool], None],
+        on_start_call: Callable[[str, bool, int], None],
         on_unread_changed: Callable[[], None],
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
@@ -36,6 +36,8 @@ class ChatView(Gtk.Box):
         self.on_start_call = on_start_call
         self.on_unread_changed = on_unread_changed
         self.current_peer_uri: Optional[str] = None
+        self.current_account_id = 0
+        self.current_target = ""
         self.set_hexpand(True)
         self.set_vexpand(True)
 
@@ -175,18 +177,20 @@ class ChatView(Gtk.Box):
         self.refresh_conversations()
 
     def open_peer(self, peer_uri: str) -> None:
-        acc = self.controller.storage.get_default_account()
-        norm = normalize_sip_uri(peer_uri, acc.domain if acc else "")
+        target, account_id = self.controller.conversation_target(peer_uri)
+        norm = normalize_sip_uri(target)
         if not norm:
             return
         self.current_peer_uri = norm
-        self.controller.storage.mark_conversation_read(norm)
+        self.current_account_id = account_id
+        self.current_target = target
+        self.controller.storage.mark_conversation_read(norm, account_id=account_id)
         self.on_unread_changed()
         self.refresh_conversations()
         self.refresh_thread()
         self.msg_entry.grab_focus()
 
-    def _on_messages_changed(self, peer_uri: str) -> None:
+    def _on_messages_changed(self, peer_uri: str, account_id: int) -> None:
         root = self.get_root()
         is_viewing = (
             self.get_mapped()
@@ -194,8 +198,9 @@ class ChatView(Gtk.Box):
             and root.get_visible()
             and root.is_active()
         )
-        if is_viewing and self.current_peer_uri and peer_uri and peer_uri.lower() == self.current_peer_uri.lower():
-            self.controller.storage.mark_conversation_read(self.current_peer_uri)
+        if (is_viewing and self.current_peer_uri and account_id == self.current_account_id
+                and peer_uri.lower() == self.current_peer_uri.lower()):
+            self.controller.storage.mark_conversation_read(self.current_peer_uri, account_id=account_id)
         self.on_unread_changed()
         self.refresh_conversations()
         if self.current_peer_uri:
@@ -213,7 +218,8 @@ class ChatView(Gtk.Box):
         for conv in convs:
             row = self._build_conv_row(conv)
             self.conv_list.append(row)
-            if self.current_peer_uri and conv.peer_uri.lower() == self.current_peer_uri.lower():
+            if (self.current_peer_uri and conv.account_id == self.current_account_id
+                    and conv.peer_uri.lower() == self.current_peer_uri.lower()):
                 selected_row = row
 
         if selected_row is not None:
@@ -222,6 +228,7 @@ class ChatView(Gtk.Box):
     def _build_conv_row(self, conv: ConversationSummary) -> Gtk.ListBoxRow:
         row = Gtk.ListBoxRow()
         row.peer_uri = conv.peer_uri  # type: ignore[attr-defined]
+        row.account_id = conv.account_id  # type: ignore[attr-defined]
 
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         box.set_margin_top(8)
@@ -236,7 +243,9 @@ class ChatView(Gtk.Box):
         mid.set_hexpand(True)
 
         top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        name_lbl = Gtk.Label(label=conv.peer_name, xalign=0)
+        account = self.controller.storage.get_account(conv.account_id)
+        name = f"{conv.peer_name} · {account.aor}" if account else conv.peer_name
+        name_lbl = Gtk.Label(label=name, xalign=0)
         name_lbl.add_css_class("heading")
         name_lbl.set_ellipsize(3)
         name_lbl.set_hexpand(True)
@@ -272,9 +281,12 @@ class ChatView(Gtk.Box):
         if row is None:
             return
         peer_uri = getattr(row, "peer_uri", None)
-        if peer_uri and peer_uri != self.current_peer_uri:
+        account_id = getattr(row, "account_id", 0)
+        if peer_uri and (peer_uri.lower(), account_id) != ((self.current_peer_uri or "").lower(), self.current_account_id):
             self.current_peer_uri = peer_uri
-            self.controller.storage.mark_conversation_read(peer_uri)
+            self.current_account_id = account_id
+            self.current_target = peer_uri
+            self.controller.storage.mark_conversation_read(peer_uri, account_id=account_id)
             self.on_unread_changed()
             self.refresh_thread()
             GLib.idle_add(self.refresh_conversations)
@@ -299,7 +311,7 @@ class ChatView(Gtk.Box):
                 break
             self.msg_container.remove(ch)
 
-        msgs = self.controller.storage.get_messages(self.current_peer_uri)
+        msgs = self.controller.storage.get_messages(self.current_peer_uri, account_id=self.current_account_id)
         for m in msgs:
             self.msg_container.append(self._build_bubble(m))
 
@@ -341,17 +353,17 @@ class ChatView(Gtk.Box):
         text = self.msg_entry.get_text().strip()
         if not text:
             return
-        self.msg_entry.set_text("")
-        self.controller.send_sip_message(self.current_peer_uri, text)
+        if self.controller.send_sip_message(self.current_target, text, account_id=self.current_account_id):
+            self.msg_entry.set_text("")
 
     def _call_current(self, with_video: bool) -> None:
         if self.current_peer_uri:
-            self.on_start_call(self.current_peer_uri, with_video)
+            self.on_start_call(self.current_target, with_video, self.current_account_id)
 
     def _on_delete_thread(self, _btn: Gtk.Button) -> None:
         if not self.current_peer_uri:
             return
-        self.controller.storage.delete_conversation(self.current_peer_uri)
+        self.controller.storage.delete_conversation(self.current_peer_uri, account_id=self.current_account_id)
         self.current_peer_uri = None
         self.on_unread_changed()
         self.refresh_conversations()

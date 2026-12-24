@@ -12,7 +12,7 @@ WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 STAGE="$WORK_DIR/pkg"
-ENGINE_SO="$ROOT_DIR/engine/libzphone_engine.so"
+ENGINE_SO="$WORK_DIR/libzphone_engine.so"
 
 echo "=== Подготовка нативного движка libzphone_engine.so ==="
 CUSTOM_SDK_LIB=""
@@ -30,10 +30,9 @@ if [ -n "${ZPHONE_CUSTOM_SDK_DIR:-}" ] && [ -f "$ZPHONE_CUSTOM_SDK_DIR/include/l
         -L"$CUSTOM_SDK_LIB" -llinphone $MS_LIB -lbctoolbox -lortp -lpthread
     strip --strip-unneeded "$ENGINE_SO" 2>/dev/null || true
 elif [ -f /usr/include/linphone/core.h ]; then
-    make -C "$ROOT_DIR/engine" clean
-    make -C "$ROOT_DIR/engine"
+    make -C "$ROOT_DIR/engine" TARGET="$ENGINE_SO"
     strip --strip-unneeded "$ENGINE_SO" 2>/dev/null || true
-elif [ ! -f "$ENGINE_SO" ]; then
+else
     echo "liblinphone-dev не установлен в системе — скачиваем временный sysroot из репозиториев Ubuntu..."
     SYSROOT="$WORK_DIR/sysroot"
     mkdir -p "$SYSROOT/debs" "$SYSROOT/root"
@@ -54,8 +53,6 @@ elif [ ! -f "$ENGINE_SO" ]; then
         "$ROOT_DIR/engine/zphone_engine.c" \
         -L"$LIB_DIR" -llinphone -lmediastreamer -lbctoolbox -lortp -lpthread
     strip --strip-unneeded "$ENGINE_SO" 2>/dev/null || true
-else
-    echo "Используется готовый $ENGINE_SO"
 fi
 
 echo "=== Сборка структуры пакета $PKG_NAME ($PKG_VERSION, $ARCH) ==="
@@ -72,7 +69,10 @@ mkdir -p \
 install -m 0755 "$ENGINE_SO" "$STAGE/usr/lib/zphone/libzphone_engine.so"
 if [ -n "$CUSTOM_SDK_LIB" ] && [ -d "$CUSTOM_SDK_LIB" ]; then
     mkdir -p "$STAGE/usr/lib/zphone/sdklib"
-    cp -a "$CUSTOM_SDK_LIB"/*.so* "$STAGE/usr/lib/zphone/sdklib/" 2>/dev/null || true
+    cp -a "$CUSTOM_SDK_LIB"/*.so* "$STAGE/usr/lib/zphone/sdklib/"
+    if [ -f "$ZPHONE_CUSTOM_SDK_DIR/share/belr/grammars/vcard_grammar" ]; then
+        cp -a "$ZPHONE_CUSTOM_SDK_DIR/share" "$STAGE/usr/lib/zphone/sdkshare"
+    fi
 fi
 
 # Python package (excluding __pycache__ and *.pyc)
@@ -87,6 +87,9 @@ cat > "$STAGE/usr/bin/zphone" <<'EOF'
 #!/usr/bin/env bash
 if [ -d /usr/lib/zphone/sdklib ]; then
     export LD_LIBRARY_PATH="/usr/lib/zphone/sdklib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+if [ -d /usr/lib/zphone/sdkshare ]; then
+    export ZPHONE_SDK_RESOURCES="/usr/lib/zphone/sdkshare"
 fi
 export PYTHONPATH="/usr/share/zphone${PYTHONPATH:+:$PYTHONPATH}"
 exec python3 -c 'import sys; from zphone.app import main; raise SystemExit(main(sys.argv[1:]))' "$@"
@@ -126,13 +129,18 @@ chmod 0644 "$STAGE/usr/share/doc/zphone/copyright"
 INSTALLED_SIZE="$(du -sk "$STAGE/usr" | awk '{print $1}')"
 
 if [ -n "$CUSTOM_SDK_LIB" ]; then
-    LINPHONE_DEPS=""
+    LINPHONE_DEPS=" libglew2.2, libasound2t64, libpulse0, libglx0, libx11-6,
+ libxext6, libxv1, libicu74, libstdc++6, libgcc-s1,"
 else
     LINPHONE_DEPS=" liblinphone11t64 (>= 5.2.0),
  libmediastreamer13t64 (>= 1:5.2.0),
  libortp16 (>= 1:5.2.0),
  libbctoolbox1t64 (>= 5.2.0),
  libbzrtp1 (>= 5.2.0),"
+fi
+if [ ! -d "$STAGE/usr/lib/zphone/sdkshare" ]; then
+    LINPHONE_DEPS="$LINPHONE_DEPS
+ libbelcard1, libbellesip2t64, linphone-common,"
 fi
 
 # DEBIAN/control

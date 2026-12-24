@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -10,6 +13,7 @@ import time
 import urllib.request
 import zipfile
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from .i18n import tr
@@ -27,6 +31,7 @@ class ReleaseInfo:
     asset_url: str = ""
     asset_name: str = ""
     asset_size: int = 0
+    asset_sha256: str = ""
 
 
 def _parse_ver(v: str) -> Tuple[int, ...]:
@@ -47,27 +52,23 @@ def _is_windows_portable() -> bool:
     return not os.path.exists(os.path.join(exe_dir, "unins000.exe"))
 
 
-def _select_platform_asset(assets: List[dict]) -> Tuple[str, str, int]:
-    """Select the best downloadable asset (url, name, size) for the current OS."""
-    if sys.platform.startswith("linux"):
-        for a in assets:
-            name = (a.get("name") or "").lower()
-            if name.endswith("amd64.deb"):
-                return (a.get("browser_download_url") or "", a.get("name") or "", int(a.get("size") or 0))
-        for a in assets:
-            name = (a.get("name") or "").lower()
-            if name.endswith(".deb"):
-                return (a.get("browser_download_url") or "", a.get("name") or "", int(a.get("size") or 0))
-    elif sys.platform == "win32":
-        want_portable = _is_windows_portable()
-        preferred = "portable.zip" if want_portable else "setup.exe"
-        fallback = "setup.exe" if want_portable else "portable.zip"
-        for suffix in (preferred, fallback):
-            for a in assets:
-                name = (a.get("name") or "").lower()
-                if name.endswith(suffix):
-                    return (a.get("browser_download_url") or "", a.get("name") or "", int(a.get("size") or 0))
-    return ("", "", 0)
+def _select_platform_asset(assets: List[dict]) -> Tuple[str, str, int, str]:
+    if sys.platform.startswith("linux") and platform.machine().lower() in {"x86_64", "amd64"}:
+        suffix = "_amd64.deb"
+    elif sys.platform == "win32" and getattr(sys, "frozen", False):
+        suffix = "-win64-portable.zip" if _is_windows_portable() else "-win64-setup.exe"
+    else:
+        return "", "", 0, ""
+
+    for asset in assets:
+        name = asset.get("name") or ""
+        url = asset.get("browser_download_url") or ""
+        size = int(asset.get("size") or 0)
+        digest = re.fullmatch(r"sha256:([a-fA-F0-9]{64})", asset.get("digest") or "")
+        if (name.lower().endswith(suffix) and re.fullmatch(r"[a-zA-Z0-9_.-]+", name)
+                and url.startswith(RELEASES_PAGE + "/download/") and size > 0 and digest):
+            return url, name, size, digest.group(1).lower()
+    return "", "", 0, ""
 
 
 def fetch_latest_release(current_version: str) -> ReleaseInfo:
@@ -87,7 +88,7 @@ def fetch_latest_release(current_version: str) -> ReleaseInfo:
         if not tag:
             return ReleaseInfo(False, "", tr("Релизы не найдены"), html_url)
         if _parse_ver(tag) > _parse_ver(current_version):
-            asset_url, asset_name, asset_size = _select_platform_asset(data.get("assets") or [])
+            asset_url, asset_name, asset_size, asset_sha256 = _select_platform_asset(data.get("assets") or [])
             return ReleaseInfo(
                 is_newer=True,
                 tag=tag,
@@ -96,6 +97,7 @@ def fetch_latest_release(current_version: str) -> ReleaseInfo:
                 asset_url=asset_url,
                 asset_name=asset_name,
                 asset_size=asset_size,
+                asset_sha256=asset_sha256,
             )
         return ReleaseInfo(
             is_newer=False,
@@ -118,7 +120,10 @@ def download_release_asset(
     on_progress: Optional[Callable[[int, int], None]] = None,
 ) -> str:
     """Download the release asset to a private/safe temp directory and return its path."""
-    if not info.asset_url or not info.asset_name:
+    if (not info.asset_url.startswith(RELEASES_PAGE + "/download/")
+            or not re.fullmatch(r"[a-zA-Z0-9_.-]+", info.asset_name)
+            or not re.fullmatch(r"[a-f0-9]{64}", info.asset_sha256)
+            or info.asset_name in {".", ".."} or info.asset_size <= 0):
         raise RuntimeError(tr("В релизе не найден установочный файл для вашей ОС"))
 
     safe_name = os.path.basename(info.asset_name)
@@ -135,31 +140,32 @@ def download_release_asset(
         info.asset_url,
         headers={"User-Agent": "ZPhone-Updater"},
     )
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        total = int(resp.headers.get("Content-Length") or info.asset_size or 0)
+    try:
+        total = info.asset_size
         downloaded = 0
         last_report = 0.0
-        with open(part_path, "wb") as fp:
-            while True:
-                chunk = resp.read(65536)
-                if not chunk:
-                    break
-                fp.write(chunk)
+        digest = hashlib.sha256()
+        with urllib.request.urlopen(req, timeout=60) as resp, open(part_path, "wb") as fp:
+            while chunk := resp.read(65536):
                 downloaded += len(chunk)
+                if downloaded > total:
+                    raise RuntimeError(tr("Размер обновления не совпадает с данными релиза"))
+                digest.update(chunk)
+                fp.write(chunk)
                 if on_progress is not None:
                     now = time.monotonic()
-                    if now - last_report >= 0.12 or (total > 0 and downloaded >= total):
+                    if now - last_report >= 0.12 or downloaded == total:
                         last_report = now
                         on_progress(downloaded, total)
 
-    if downloaded <= 0 or (total > 0 and downloaded < total):
-        try:
-            os.remove(part_path)
-        except OSError:
-            pass
-        raise RuntimeError(tr("Загрузка прервалась неполностью"))
-
-    os.replace(part_path, final_path)
+        if downloaded != total:
+            raise RuntimeError(tr("Загрузка прервалась неполностью"))
+        if digest.hexdigest() != info.asset_sha256:
+            raise RuntimeError(tr("Контрольная сумма обновления не совпадает с данными релиза"))
+        os.replace(part_path, final_path)
+    except Exception:
+        shutil.rmtree(out_dir, ignore_errors=True)
+        raise
     if sys.platform != "win32":
         try:
             os.chmod(final_path, 0o644)
@@ -198,7 +204,7 @@ def _apply_linux_deb(deb_path: str) -> Tuple[bool, str, bool]:
         )
     try:
         res = subprocess.run(
-            [pkexec, env_bin, "DEBIAN_FRONTEND=noninteractive", apt_get, "install", "-y", "--allow-downgrades", deb_path],
+            [pkexec, env_bin, "DEBIAN_FRONTEND=noninteractive", apt_get, "install", "-y", deb_path],
             capture_output=True,
             text=True,
             timeout=300,
@@ -226,7 +232,9 @@ def _apply_linux_deb(deb_path: str) -> Tuple[bool, str, bool]:
                 [
                     "/bin/sh",
                     "-c",
-                    f'i=0; while kill -0 {old_pid} 2>/dev/null && [ $i -lt 150 ]; do sleep 0.1; i=$((i+1)); done; exec "{zphone_bin}"',
+                    'i=0; while kill -0 "$1" 2>/dev/null; do '
+                    'if [ "$i" -ge 150 ]; then exit 1; fi; sleep 0.1; i=$((i+1)); done; exec "$2"',
+                    "zphone-restart", str(old_pid), zphone_bin,
                 ],
                 start_new_session=True,
                 stdin=subprocess.DEVNULL,
@@ -253,66 +261,42 @@ def _apply_windows_installer(exe_path: str) -> Tuple[bool, str, bool]:
         return (False, tr(f"Ошибка запуска установщика: {exc}"), False)
 
 
-def _cmd_escape(path: str) -> str:
-    return path.replace("%", "%%")
-
-
 def _apply_windows_portable_zip(zip_path: str) -> Tuple[bool, str, bool]:
     if not getattr(sys, "frozen", False):
         return (False, tr(f"Архив скачан: {zip_path}"), False)
+    stage = None
     try:
-        app_dir = os.path.dirname(os.path.abspath(sys.executable))
-        extract_dir = tempfile.mkdtemp(prefix="zphone-portable-")
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            zf.extractall(extract_dir)
+        app_dir = Path(sys.executable).resolve().parent
+        stage = Path(tempfile.mkdtemp(prefix=".zphone-update-", dir=app_dir))
+        extracted = stage / "extracted"
+        with zipfile.ZipFile(zip_path) as archive:
+            for member in archive.infolist():
+                parts = member.filename.replace("\\", "/").rstrip("/").split("/")
+                if (parts[0].lower() != "zphone" or any(
+                    part in {"", ".", ".."} or part.endswith((".", " "))
+                    or any(char in part for char in ':*?"<>|') for part in parts
+                )):
+                    raise ValueError(tr("В архиве обновления неверная структура"))
+            archive.extractall(extracted)
+        if not (extracted / "ZPhone" / "ZPhone.exe").is_file():
+            raise ValueError(tr("В архиве обновления отсутствует ZPhone.exe"))
 
-        src_dir = extract_dir
-        for root, _dirs, files in os.walk(extract_dir):
-            if any(f.lower() == "zphone.exe" for f in files):
-                src_dir = root
-                break
-
-        pid = os.getpid()
-        bat_fd, bat_path = tempfile.mkstemp(prefix="zphone_apply_update_", suffix=".cmd")
-        os.close(bat_fd)
-        s_src = _cmd_escape(src_dir)
-        s_app = _cmd_escape(app_dir)
-        s_exe = _cmd_escape(os.path.join(app_dir, "ZPhone.exe"))
-        s_ext = _cmd_escape(extract_dir)
-        s_zip = _cmd_escape(zip_path)
-        s_zip_dir = _cmd_escape(os.path.dirname(zip_path))
-
-        script = (
-            "@echo off\r\n"
-            "chcp 65001 >nul\r\n"
-            "setlocal\r\n"
-            "set COUNT=0\r\n"
-            ":wait_loop\r\n"
-            f'tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul\r\n'
-            "if errorlevel 1 goto do_copy\r\n"
-            "set /a COUNT+=1\r\n"
-            "if %COUNT% GEQ 30 goto do_copy\r\n"
-            "ping -n 2 127.0.0.1 >nul\r\n"
-            "goto wait_loop\r\n"
-            ":do_copy\r\n"
-            f'robocopy "{s_src}" "{s_app}" /E /R:10 /W:1 >nul\r\n'
-            f'start "" /D "{s_app}" "{s_exe}"\r\n'
-            f'rmdir /S /Q "{s_ext}" >nul 2>&1\r\n'
-            f'del /Q "{s_zip}" >nul 2>&1\r\n'
-            f'rmdir "{s_zip_dir}" >nul 2>&1\r\n'
-            'del /Q "%~f0" >nul 2>&1\r\n'
-        )
-        with open(bat_path, "w", encoding="utf-8", newline="") as fp:
-            fp.write(script)
-
-        flags = 0
-        for attr in ("CREATE_NEW_PROCESS_GROUP", "CREATE_NO_WINDOW"):
-            flags |= getattr(subprocess, attr, 0)
+        # Run the helper outside the installation directory so all existing files can be replaced.
+        helper = stage / "apply.ps1"
+        shutil.copyfile(Path(__file__).with_name("portable_update.ps1"), helper)
+        powershell = Path(os.environ["SystemRoot"]) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
         subprocess.Popen(
-            ["cmd.exe", "/C", bat_path],
-            creationflags=flags,
+            [
+                str(powershell), "-NoProfile", "-ExecutionPolicy", "RemoteSigned", "-File", str(helper),
+                "-Stage", str(stage), "-AppExe", str(Path(sys.executable).resolve()),
+                "-AppPid", str(os.getpid()), "-Archive", zip_path,
+            ],
+            cwd=tempfile.gettempdir(),
+            creationflags=subprocess.CREATE_NO_WINDOW,
             close_fds=True,
         )
         return (True, tr("Применение портативного обновления..."), True)
     except Exception as exc:
-        return (False, tr(f"Ошибка распаковки обновления: {exc}"), False)
+        if stage is not None:
+            shutil.rmtree(stage, ignore_errors=True)
+        return (False, tr(f"Ошибка подготовки портативного обновления: {exc}"), False)

@@ -70,9 +70,12 @@ from .models import (
     CallRecord,
     ChatMessage,
     CodecInfo,
+    ENC_NONE,
     ENC_ZRTP,
     SipAccount,
     extract_display_fallback,
+    is_direct_sip_target,
+    normalize_sip_target,
     normalize_sip_uri,
 )
 from .storage import DEFAULT_DATA_DIR, Storage
@@ -242,16 +245,6 @@ class NativeEngine:
         config_dir.mkdir(parents=True, exist_ok=True)
         zrtp_db = config_dir / "zrtp_secrets.db"
 
-        # Ensure bundled custom liblinphone finds system belr grammars on Linux
-        if sys.platform != "win32" and Path("/usr/share/belr/grammars/vcard_grammar").exists():
-            try:
-                lp = ctypes.CDLL("liblinphone.so.10")
-                lp.linphone_factory_get.restype = ctypes.c_void_p
-                lp.linphone_factory_set_top_resources_dir.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
-                lp.linphone_factory_set_top_resources_dir(lp.linphone_factory_get(), b"/usr/share")
-            except Exception:
-                pass
-
         self._handle = self.lib.zphone_engine_create(
             _b(str(config_dir)),
             _b(str(zrtp_db)),
@@ -320,13 +313,13 @@ class NativeEngine:
 
         L.zphone_engine_refresh_registers.argtypes = [ctypes.c_void_p]
 
-        L.zphone_engine_call.argtypes = [
-            ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_int
+        L.zphone_engine_call_v2.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_int, ctypes.c_int
         ]
-        L.zphone_engine_call.restype = ctypes.c_int
+        L.zphone_engine_call_v2.restype = ctypes.c_int
 
-        L.zphone_engine_accept_call.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
-        L.zphone_engine_accept_call.restype = ctypes.c_int
+        L.zphone_engine_accept_call_v2.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+        L.zphone_engine_accept_call_v2.restype = ctypes.c_int
 
         L.zphone_engine_decline_call.argtypes = [ctypes.c_void_p, ctypes.c_int]
         L.zphone_engine_decline_call.restype = ctypes.c_int
@@ -541,15 +534,17 @@ class NativeEngine:
     def refresh_registers(self) -> None:
         self.lib.zphone_engine_refresh_registers(self._handle)
 
-    def call(self, account_id: int, target_uri: str, with_video: bool, encryption: int) -> int:
+    def call(self, account_id: int, target_uri: str, with_video: bool, encryption: int, mandatory: bool) -> int:
         return int(
-            self.lib.zphone_engine_call(
-                self._handle, account_id, _b(target_uri), 1 if with_video else 0, encryption
+            self.lib.zphone_engine_call_v2(
+                self._handle, account_id, _b(target_uri), int(with_video), encryption, int(mandatory)
             )
         )
 
-    def accept_call(self, call_id: int, with_video: bool) -> int:
-        return int(self.lib.zphone_engine_accept_call(self._handle, call_id, 1 if with_video else 0))
+    def accept_call(self, call_id: int, with_video: bool, encryption: int, mandatory: bool) -> int:
+        return int(self.lib.zphone_engine_accept_call_v2(
+            self._handle, call_id, int(with_video), encryption, int(mandatory)
+        ))
 
     def decline_call(self, call_id: int) -> int:
         return int(self.lib.zphone_engine_decline_call(self._handle, call_id))
@@ -862,7 +857,7 @@ class DemoEngine:
         for acc in self.controller.storage.list_accounts():
             self.sync_account(acc)
 
-    def call(self, account_id: int, target_uri: str, with_video: bool, encryption: int) -> int:
+    def call(self, account_id: int, target_uri: str, with_video: bool, encryption: int, mandatory: bool) -> int:
         self._next_call_id += 1
         cid = self._next_call_id
         norm = normalize_sip_uri(target_uri, "demo.local")
@@ -922,7 +917,7 @@ class DemoEngine:
         )
         return cid
 
-    def accept_call(self, call_id: int, with_video: bool) -> int:
+    def accept_call(self, call_id: int, with_video: bool, encryption: int, mandatory: bool) -> int:
         info = self._calls.get(call_id)
         if not info:
             return -1
@@ -1244,9 +1239,7 @@ class PhoneController:
     def start(self) -> None:
         self.refresh_revocation_list_async()
         self.engine.set_recordings_dir(str(self.recordings_dir))
-        enc = int(self.storage.get_setting("default_encryption", str(ENC_ZRTP)))
-        mandatory = self.storage.get_setting("mandatory_encryption", "0") == "1"
-        self.engine.set_media_encryption(enc, mandatory)
+        self.apply_default_encryption()
 
         stun = self.storage.get_setting("global_stun", "")
         ice = self.storage.get_setting("global_ice", "1") == "1"
@@ -1255,7 +1248,9 @@ class PhoneController:
         # Disable liblinphone's built-in ringtone on Desktop because UI SoundAlertPlayer/WindowsSoundAlerts plays it
         self.engine.set_ringtone("")
 
-        self.engine.start()
+        start_status = self.engine.start()
+        if start_status != 0:
+            raise RuntimeError(f"Failed to start SIP engine ({start_status})")
         self.sync_all_accounts()
         self.apply_saved_devices()
         self.apply_saved_codecs()
@@ -1641,33 +1636,46 @@ class PhoneController:
             self.emit("calls_changed")
 
     # Call actions
+    def _media_policy(self, account: Optional[SipAccount]) -> Tuple[int, bool]:
+        default = int(self.storage.get_setting("default_encryption", str(ENC_ZRTP)))
+        required = self.storage.get_setting("mandatory_encryption", "0") == "1"
+        encryption = account.encryption if account else default
+        required = required or bool(account and account.mandatory_encryption)
+        if required and encryption == ENC_NONE:
+            encryption = default if default != ENC_NONE else ENC_ZRTP
+        return encryption, required
+
+    def apply_default_encryption(self) -> None:
+        self.engine.set_media_encryption(*self._media_policy(None))
+
+    def conversation_target(self, target: str, account_id: Optional[int] = None) -> Tuple[str, int]:
+        account = None
+        if account_id is not None:
+            account = self.storage.get_account(account_id)
+        elif not is_direct_sip_target(target):
+            account = self.storage.get_default_account()
+        return normalize_sip_target(target, account.domain if account else ""), account.id if account else 0
+
     def make_call(self, target: str, with_video: bool = False, account_id: Optional[int] = None) -> int:
-        acc = (
-            self.storage.get_account(account_id)
-            if account_id
-            else self.storage.get_default_account()
-        )
-        domain = acc.domain if acc else ""
-        norm = normalize_sip_uri(target, domain)
-        if not norm:
+        uri, acc_id = self.conversation_target(target, account_id)
+        acc = self.storage.get_account(acc_id) if acc_id else None
+        if not uri or (account_id and not acc) or (acc and not acc.enabled):
             return -1
-        acc_id = acc.id if acc else 0
-        enc = acc.encryption if acc else int(self.storage.get_setting("default_encryption", str(ENC_ZRTP)))
-        mandatory = (
-            bool(acc.mandatory_encryption)
-            if acc is not None
-            else (self.storage.get_setting("mandatory_encryption", "0") == "1")
-        )
-        self.engine.set_media_encryption(enc, mandatory)
-        cid = self.engine.call(acc_id, norm, with_video, enc)
+        enc, mandatory = self._media_policy(acc)
+        cid = self.engine.call(acc_id, uri, with_video, enc, mandatory)
         if cid > 0:
             self.selected_call_id = cid
         return cid
 
     def accept_call(self, call_id: int, with_video: bool = False) -> None:
+        call = self.active_calls.get(call_id)
+        if call is None:
+            return
+        account = self.storage.get_account(call.account_id) if call.account_id else None
+        encryption, mandatory = self._media_policy(account)
         self.emit("stop_ringing")
         self.selected_call_id = call_id
-        self.engine.accept_call(call_id, with_video)
+        self.engine.accept_call(call_id, with_video, encryption if mandatory else -1, mandatory)
 
     def decline_call(self, call_id: int) -> None:
         self.emit("stop_ringing")
@@ -1725,22 +1733,20 @@ class PhoneController:
         if not call:
             return False
         if call.is_recording:
-            self.engine.stop_recording(call_id)
-            call.is_recording = False
+            if self.engine.stop_recording(call_id) == 0:
+                call.is_recording = False
         else:
             self.recordings_dir.mkdir(parents=True, exist_ok=True)
             get_rec_fn = getattr(self.engine, "get_call_record_path", None)
             existing_path = get_rec_fn(call_id) if get_rec_fn else ""
-            if existing_path:
-                call.recording_path = existing_path
-                self.engine.start_recording(call_id, "")
-            else:
+            rec_path = existing_path
+            if not rec_path:
                 ts = time.strftime("%Y%m%d_%H%M%S")
                 safe_peer = "".join(c if c.isalnum() else "_" for c in call.remote_name)[:24]
-                rec_path = str(self.recordings_dir / f"call_{ts}_{safe_peer}.mkv")
+                rec_path = str(self.recordings_dir / f"call_{ts}_{time.time_ns()}_{safe_peer}.mkv")
+            if self.engine.start_recording(call_id, "" if existing_path else rec_path) == 0:
                 call.recording_path = rec_path
-                self.engine.start_recording(call_id, rec_path)
-            call.is_recording = True
+                call.is_recording = True
         self.emit("calls_changed")
         return call.is_recording
 
@@ -1752,17 +1758,12 @@ class PhoneController:
         text = text.strip()
         if not text:
             return None
-        acc = (
-            self.storage.get_account(account_id)
-            if account_id
-            else self.storage.get_default_account()
-        )
-        domain = acc.domain if acc else ""
-        norm = normalize_sip_uri(peer_uri, domain)
-        if not norm:
+        uri, acc_id = self.conversation_target(peer_uri, account_id)
+        acc = self.storage.get_account(acc_id) if acc_id else None
+        if not uri or (account_id and not acc) or (acc and not acc.enabled):
             return None
-        acc_id = acc.id if acc else 0
-        engine_msg_id = self.engine.send_message(acc_id, norm, text)
+        norm = normalize_sip_uri(uri)
+        engine_msg_id = self.engine.send_message(acc_id, uri, text)
         msg = ChatMessage(
             account_id=acc_id,
             peer_uri=norm,
@@ -1775,7 +1776,7 @@ class PhoneController:
             engine_msg_id=max(0, engine_msg_id),
         )
         saved = self.storage.add_message(msg)
-        self.emit("messages_changed", norm)
+        self.emit("messages_changed", norm, acc_id)
         return saved
 
     # =========================================================================
@@ -1815,6 +1816,7 @@ class PhoneController:
                 self.selected_call_id = call_id
 
         if call is not None:
+            call.account_id = account_id
             call.state = state
             call.remote_uri = norm_uri or call.remote_uri
             call.remote_name = resolved_name or call.remote_name
@@ -1993,11 +1995,11 @@ class PhoneController:
         )
         saved = self.storage.add_message(msg)
         self.emit("message_received", saved)
-        self.emit("messages_changed", norm_from)
+        self.emit("messages_changed", norm_from, account_id)
 
     def _handle_message_state(self, msg_id: int, state: str) -> None:
         self.storage.update_message_status_by_engine_id(msg_id, state)
-        self.emit("messages_changed", "")
+        self.emit("messages_changed", "", 0)
 
     def _handle_dtmf_received(self, call_id: int, dtmf: str) -> None:
         self.emit("dtmf_received", call_id, dtmf)

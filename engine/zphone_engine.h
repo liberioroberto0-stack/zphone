@@ -152,7 +152,9 @@ ZPHONE_API void zphone_engine_refresh_registers(ZPhoneEngine *engine);
 
 /* Call control */
 ZPHONE_API int  zphone_engine_call(ZPhoneEngine *engine, int account_id, const char *target_uri, int with_video, int encryption);
+ZPHONE_API int  zphone_engine_call_v2(ZPhoneEngine *engine, int account_id, const char *target_uri, int with_video, int encryption, int mandatory);
 ZPHONE_API int  zphone_engine_accept_call(ZPhoneEngine *engine, int call_id, int with_video);
+ZPHONE_API int  zphone_engine_accept_call_v2(ZPhoneEngine *engine, int call_id, int with_video, int encryption, int mandatory);
 ZPHONE_API int  zphone_engine_decline_call(ZPhoneEngine *engine, int call_id);
 ZPHONE_API int  zphone_engine_hangup_call(ZPhoneEngine *engine, int call_id);
 ZPHONE_API int  zphone_engine_pause_call(ZPhoneEngine *engine, int call_id);

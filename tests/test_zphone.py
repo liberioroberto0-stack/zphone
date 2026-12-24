@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+import hashlib
+import io
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from zphone.engine_bridge import PhoneController, VIDEO_PREVIEW, VIDEO_REMOTE
 from zphone.models import (
     CallRecord,
     ChatMessage,
     Contact,
+    ENC_NONE,
     ENC_ZRTP,
     SipAccount,
     TRANSPORT_TLS,
@@ -17,6 +21,7 @@ from zphone.models import (
     normalize_sip_uri,
 )
 from zphone.storage import Storage
+from zphone.updater import RELEASES_PAGE, ReleaseInfo, download_release_asset
 
 
 class TestModels(unittest.TestCase):
@@ -121,6 +126,17 @@ class TestStorage(unittest.TestCase):
         self.storage.mark_conversation_read("sip:alice@example.com")
         self.assertEqual(self.storage.total_unread_messages(), 0)
 
+    def test_conversations_are_scoped_to_the_sip_account(self) -> None:
+        peer = "sip:alice@example.com"
+        for account_id in (1, 2):
+            self.storage.add_message(ChatMessage(account_id=account_id, peer_uri=peer, body=str(account_id)))
+        self.assertEqual({c.account_id: c.unread_count for c in self.storage.list_conversations()}, {1: 1, 2: 1})
+        self.storage.mark_conversation_read(peer, account_id=1)
+        self.assertFalse(self.storage.get_messages(peer, account_id=2)[0].is_read)
+        self.storage.delete_conversation(peer, account_id=1)
+        self.assertEqual(self.storage.get_messages(peer, account_id=1), [])
+        self.assertEqual([msg.body for msg in self.storage.get_messages(peer, account_id=2)], ["2"])
+
 
 class TestControllerDemoFlow(unittest.TestCase):
     def setUp(self) -> None:
@@ -184,6 +200,24 @@ class TestControllerDemoFlow(unittest.TestCase):
         self.assertEqual(len(thread), 1)
         self.assertEqual(thread[0].body, "Hello via SIP MESSAGE")
 
+    def test_direct_dial_uses_per_call_media_policy(self) -> None:
+        acc = self.storage.save_account(SipAccount(username="alice", domain="pbx.example.com", encryption=ENC_NONE))
+        self.storage.set_setting("mandatory_encryption", "1")
+        with patch.object(self.ctrl.engine, "call", return_value=7) as invite, patch.object(
+            self.ctrl.engine, "set_media_encryption"
+        ) as change_core_policy:
+            self.ctrl.make_call("192.0.2.10:5060")
+            invite.assert_called_once_with(0, "sip:192.0.2.10:5060", False, ENC_ZRTP, True)
+            self.ctrl.make_call('"Bob" <sips:bob@pbx.example.com;transport=tls>')
+            invite.assert_called_with(acc.id, "sips:bob@pbx.example.com;transport=tls", False, ENC_ZRTP, True)
+            change_core_policy.assert_not_called()
+
+    def test_failed_recording_does_not_update_call(self) -> None:
+        call_id = self.ctrl.engine.simulate_incoming_call("sip:peer@demo.local", "Peer")
+        with patch.object(self.ctrl.engine, "start_recording", return_value=-1):
+            self.assertFalse(self.ctrl.toggle_recording(call_id))
+        self.assertEqual(self.ctrl.active_calls[call_id].recording_path, "")
+
     def test_codec_selection_and_persistence(self) -> None:
         audio_codecs = self.ctrl.get_codecs(is_video=False)
         video_codecs = self.ctrl.get_codecs(is_video=True)
@@ -216,6 +250,27 @@ class TestControllerDemoFlow(unittest.TestCase):
         import zphone.ui.settings_dialog
 
         self.assertTrue(hasattr(zphone.app, "ZPhoneApplication"))
+
+
+class TestUpdater(unittest.TestCase):
+    def test_verify_release_digest(self) -> None:
+        payload = b"test artifact"
+        digest = hashlib.sha256(payload).hexdigest()
+        info = ReleaseInfo(
+            True, "v2.0.0", "Update", asset_url=RELEASES_PAGE + "/download/v2.0.0/zphone.deb",
+            asset_name="zphone.deb", asset_size=len(payload), asset_sha256=digest,
+        )
+        with tempfile.TemporaryDirectory() as temp, patch(
+            "zphone.updater.tempfile.mkdtemp", return_value=str(Path(temp) / "download")
+        ):
+            out_dir = Path(temp) / "download"
+            out_dir.mkdir()
+            with patch("zphone.updater.urllib.request.urlopen", return_value=io.BytesIO(payload)):
+                self.assertEqual(Path(download_release_asset(info)).read_bytes(), payload)
+            with patch("zphone.updater.urllib.request.urlopen", return_value=io.BytesIO(b"x" * len(payload))):
+                with self.assertRaises(RuntimeError):
+                    download_release_asset(info)
+            self.assertFalse(out_dir.exists())
 
 
 if __name__ == "__main__":

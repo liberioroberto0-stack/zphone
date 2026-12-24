@@ -119,6 +119,8 @@ class Storage:
                 engine_msg_id INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_messages_peer_ts ON messages(peer_uri, timestamp);
+            CREATE INDEX IF NOT EXISTS idx_messages_account_peer
+                ON messages(account_id, LOWER(peer_uri), timestamp);
 
             CREATE TABLE IF NOT EXISTS settings (
                 key   TEXT PRIMARY KEY,
@@ -499,12 +501,13 @@ class Storage:
                        m.timestamp AS last_timestamp,
                        m.account_id,
                        (SELECT COUNT(*) FROM messages u
-                        WHERE u.peer_uri = m.peer_uri AND u.direction = 'in' AND u.is_read = 0) AS unread_count
+                        WHERE u.account_id = m.account_id AND LOWER(u.peer_uri) = LOWER(m.peer_uri)
+                          AND u.direction = 'in' AND u.is_read = 0) AS unread_count
                 FROM messages m
                 INNER JOIN (
-                    SELECT peer_uri, MAX(id) AS max_id
+                    SELECT MAX(id) AS max_id
                     FROM messages
-                    GROUP BY peer_uri
+                    GROUP BY account_id, LOWER(peer_uri)
                 ) latest ON m.id = latest.max_id
                 ORDER BY m.timestamp DESC
                 """
@@ -528,17 +531,17 @@ class Storage:
                 )
             return result
 
-    def get_messages(self, peer_uri: str, limit: int = 300) -> List[ChatMessage]:
+    def get_messages(self, peer_uri: str, limit: int = 300, *, account_id: int = 0) -> List[ChatMessage]:
         norm = normalize_sip_uri(peer_uri)
         with self._lock:
             rows = self.conn.execute(
                 """
                 SELECT * FROM (
-                    SELECT * FROM messages WHERE LOWER(peer_uri) = LOWER(?)
+                    SELECT * FROM messages WHERE account_id = ? AND LOWER(peer_uri) = LOWER(?)
                     ORDER BY timestamp DESC, id DESC LIMIT ?
                 ) ORDER BY timestamp ASC, id ASC
                 """,
-                (norm, limit),
+                (account_id, norm, limit),
             ).fetchall()
             return [
                 ChatMessage(
@@ -556,12 +559,12 @@ class Storage:
                 for r in rows
             ]
 
-    def mark_conversation_read(self, peer_uri: str) -> None:
+    def mark_conversation_read(self, peer_uri: str, *, account_id: int = 0) -> None:
         norm = normalize_sip_uri(peer_uri)
         with self._lock:
             self.conn.execute(
-                "UPDATE messages SET is_read = 1 WHERE LOWER(peer_uri) = LOWER(?) AND direction = 'in'",
-                (norm,),
+                "UPDATE messages SET is_read = 1 WHERE account_id = ? AND LOWER(peer_uri) = LOWER(?) AND direction = 'in'",
+                (account_id, norm),
             )
             self.conn.commit()
 
@@ -572,8 +575,11 @@ class Storage:
             ).fetchone()
             return int(row["cnt"]) if row else 0
 
-    def delete_conversation(self, peer_uri: str) -> None:
+    def delete_conversation(self, peer_uri: str, *, account_id: int = 0) -> None:
         norm = normalize_sip_uri(peer_uri)
         with self._lock:
-            self.conn.execute("DELETE FROM messages WHERE LOWER(peer_uri) = LOWER(?)", (norm,))
+            self.conn.execute(
+                "DELETE FROM messages WHERE account_id = ? AND LOWER(peer_uri) = LOWER(?)",
+                (account_id, norm),
+            )
             self.conn.commit()

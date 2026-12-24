@@ -93,7 +93,7 @@ jobs:
       - name: Package Linux SDK archive
         run: |
           mkdir -p dist-sdk
-          tar -czf dist-sdk/linphone-sdk-linux-x64-opus161.tar.gz -C sdk-out include lib
+          tar -czf dist-sdk/linphone-sdk-linux-x64-opus161.tar.gz -C sdk-out include lib share
           ls -lh dist-sdk/linphone-sdk-linux-x64-opus161.tar.gz
 
       - name: Upload Linux SDK artifact

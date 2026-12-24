@@ -63,6 +63,7 @@ python -m PyInstaller `
     --name ZPhone `
     --hidden-import PySide6.QtSvg `
     --add-data "assets;assets" `
+    --add-data "zphone/portable_update.ps1;zphone" `
     --exclude-module gi `
     --exclude-module gtk `
     run.py
