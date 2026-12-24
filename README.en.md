@@ -83,7 +83,7 @@ Prebuilt binaries for **Linux (`.deb`)**, **Windows x64 (`Setup.exe` + `portable
 1. Download `zphone_*_amd64.deb` from [Releases](https://github.com/liberioroberto0-stack/zphone/releases).
 2. Install via `apt` (custom `liblinphone 5.3` + `libopus 1.6.1 (DRED)` is bundled inside the package; GTK 4, Libadwaita, and GStreamer are installed automatically):
    ```bash
-   sudo apt install ./zphone_1.2.28-1_amd64.deb
+   sudo apt install ./zphone_1.2.29-1_amd64.deb
    ```
 3. Launch **ZPhone** from your application menu or run `zphone` in a terminal.
 

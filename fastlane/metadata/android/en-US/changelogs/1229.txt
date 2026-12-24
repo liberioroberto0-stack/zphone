@@ -1,0 +1,5 @@
+• Account-scoped SIP chat conversations across all platforms (Android DB v2 migration)
+• SHA-256 digest verification for in-app updates and transactional rollback updater for Windows Portable
+• Explicit status messages for expired (ZPH2) and revoked activation keys in Russian and English
+• Disabled Android cloud backup of SIP credentials and license data (allowBackup=false)
+• Self-contained Linux .deb package with bundled SDK resources and clean Ubuntu 24.04 Docker smoke test
