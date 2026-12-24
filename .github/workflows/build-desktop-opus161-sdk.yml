@@ -160,6 +160,12 @@ jobs:
           ninja -C openh264-build install
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem "$Prefix\bin\openh264*.dll", "$Prefix\lib\openh264*.lib" -ErrorAction SilentlyContinue
+          # Fix upstream msopenh264 FindOpenH264.cmake bug: UNKNOWN IMPORTED requires IMPORTED_LOCATION on WIN32
+          $FindH264 = "linphone-sdk/msopenh264/cmake/FindOpenH264.cmake"
+          (Get-Content $FindH264 -Raw).Replace(
+            'IMPORTED_IMPLIB "${_OpenH264_LIBRARY}"',
+            "IMPORTED_LOCATION `"`${_OpenH264_LIBRARY}`"`n`t`t`t`t`tIMPORTED_IMPLIB `"`${_OpenH264_LIBRARY}`""
+          ) | Set-Content $FindH264 -NoNewline
 
       - name: Configure and build Windows x64 SDK
         shell: pwsh
