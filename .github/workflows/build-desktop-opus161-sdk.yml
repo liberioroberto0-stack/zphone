@@ -138,6 +138,29 @@ jobs:
         shell: bash
         run: python scripts/patch_linphone_sdk_opus161.py linphone-sdk opus-1.6.1
 
+      - name: Setup MSVC x64 developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build OpenH264 natively with Meson + Ninja (MSVC x64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:PATH = "C:\Program Files\NASM;C:\ProgramData\chocolatey\bin;$env:PATH"
+          New-Item -ItemType Directory -Force -Path sdk-out | Out-Null
+          $Prefix = (Resolve-Path "sdk-out").Path
+          meson setup openh264-build linphone-sdk/external/openh264 `
+            --buildtype=release `
+            --prefix="$Prefix" `
+            --libdir=lib `
+            --bindir=bin `
+            -Dtests=disabled
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ninja -C openh264-build install
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem "$Prefix\bin\openh264*.dll", "$Prefix\lib\openh264*.lib" -ErrorAction SilentlyContinue
+
       - name: Configure and build Windows x64 SDK
         shell: pwsh
         run: |
@@ -145,16 +168,18 @@ jobs:
           $env:PATH = "C:\msys64\usr\bin;C:\Program Files\Git\usr\bin;C:\Program Files\NASM;C:\ProgramData\chocolatey\bin;$env:PATH"
           $env:CMAKE_POLICY_VERSION_MINIMUM = "3.5"
           New-Item -ItemType Directory -Force -Path linphone-sdk/build, sdk-out | Out-Null
+          $SdkOut = (Resolve-Path "sdk-out").Path
           cmake -S linphone-sdk -B linphone-sdk/build -A x64 `
             "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" `
-            "-DCMAKE_INSTALL_PREFIX=$PWD/sdk-out" `
+            "-DCMAKE_INSTALL_PREFIX=$SdkOut" `
             "-DENABLE_OPUS=ON" `
             "-DOPUS_DRED=ON" `
             "-DOPUS_DEEP_PLC=ON" `
             "-DENABLE_VIDEO=ON" `
             "-DENABLE_NON_FREE_FEATURES=ON" `
             "-DENABLE_OPENH264=ON" `
-            "-DENABLE_EMBEDDED_OPENH264=ON" `
+            "-DBUILD_OPENH264=OFF" `
+            "-DWITH_OpenH264=$SdkOut" `
             "-DENABLE_AV1=OFF" `
             "-DENABLE_VPX=OFF" `
             "-DENABLE_FFMPEG=OFF" `
@@ -178,6 +203,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --install linphone-sdk/build --config Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Get-ChildItem "$SdkOut\lib\mediastreamer\plugins\*openh264*" -ErrorAction SilentlyContinue)) {
+            throw "Expected msopenh264 plugin in $SdkOut\lib\mediastreamer\plugins!"
+          }
 
       - name: Package Windows SDK zip
         shell: pwsh
