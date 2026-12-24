@@ -916,12 +916,17 @@ class SipCoreManager(private val appContext: Context) {
         return intToMediaEncryption(mode) to mandatory
     }
 
-    private fun createPolicyParams(c: Core, encryption: MediaEncryption, mandatory: Boolean): CallParams? {
+    private fun createPolicyParams(
+        c: Core,
+        encryption: MediaEncryption,
+        mandatory: Boolean,
+        call: Call? = null
+    ): CallParams? {
         // The Java binding exposes the core flag. New call params snapshot it at construction.
         val previous = c.isMediaEncryptionMandatory
         return try {
             c.isMediaEncryptionMandatory = mandatory
-            c.createCallParams(null)?.apply { mediaEncryption = encryption }
+            c.createCallParams(call)?.apply { mediaEncryption = encryption }
         } finally {
             c.isMediaEncryptionMandatory = previous
         }
@@ -969,12 +974,8 @@ class SipCoreManager(private val appContext: Context) {
             ?: accountIdForAddress(call.callLog.localAddress)
         val account = db.listAccounts().firstOrNull { it.id == accountId }
         val (encryption, mandatory) = mediaPolicy(account)
-        val params = c.createCallParams(call) ?: return
-        if (mandatory) {
-            params.mediaEncryption = mediaEncToLinphone(encryption)
-            params.isMediaEncryptionMandatory = true
-            accountMap[accountId]?.let { params.account = it }
-        }
+        val params = (if (mandatory) createPolicyParams(c, encryption, true, call) else c.createCallParams(call)) ?: return
+        if (mandatory) accountMap[accountId]?.let { params.account = it }
         params.isAudioEnabled = true
         params.isVideoEnabled = withVideo
         c.isMicEnabled = true
