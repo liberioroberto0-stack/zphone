@@ -77,13 +77,24 @@ STATE_RU = {
 }
 
 QT_STYLESHEET = """
-QMainWindow, QDialog {
+QMainWindow, QDialog, QMessageBox {
     background-color: #181a1f;
     color: #f0f2f5;
     font-family: "Segoe UI", "Ubuntu", sans-serif;
     font-size: 13px;
 }
 QWidget { color: #f0f2f5; }
+QLabel, QCheckBox { background: transparent; color: #f0f2f5; }
+QCheckBox:disabled { color: #7b8494; }
+QScrollArea { background-color: #1e2128; border: none; }
+QScrollArea > QWidget > QWidget { background-color: #1e2128; color: #f0f2f5; }
+QScrollBar:vertical {
+    background: #181a1f; width: 10px; margin: 0; border-radius: 5px;
+}
+QScrollBar::handle:vertical {
+    background: #3a404e; min-height: 24px; border-radius: 5px;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QTabWidget::pane { border: 1px solid #2a2e37; border-radius: 10px; background: #1e2128; }
 QTabBar::tab {
     background: #181a1f; color: #a7b0be; padding: 8px 14px;
@@ -94,6 +105,14 @@ QLineEdit, QComboBox, QSpinBox, QListWidget {
     background: #232730; color: #f0f2f5; border: 1px solid #343a46;
     border-radius: 8px; padding: 6px 10px;
 }
+QComboBox QAbstractItemView {
+    background: #232730; color: #f0f2f5; border: 1px solid #343a46;
+    selection-background-color: #1c71d8; selection-color: #ffffff;
+}
+QMenu {
+    background: #232730; color: #f0f2f5; border: 1px solid #343a46;
+}
+QMenu::item:selected { background: #1c71d8; color: #ffffff; }
 QPushButton {
     background: #2a2f3a; color: #f0f2f5; border: 1px solid #3a404e;
     border-radius: 8px; padding: 6px 12px;

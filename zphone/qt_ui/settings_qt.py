@@ -525,10 +525,14 @@ class SettingsDialogQt(QDialog):
     def _build_codecs_tab(self) -> QWidget:
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("QScrollArea { background-color: #1e2128; border: none; }")
         inner = QWidget()
+        inner.setObjectName("codecsScrollInner")
+        inner.setStyleSheet("#codecsScrollInner { background-color: #1e2128; }")
         lay = QVBoxLayout(inner)
 
         ptime_form = QFormLayout()
+        ptime_form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         cur_up, cur_down = self.controller.get_audio_ptime()
         self.up_ptime_spin = QSpinBox()
         self.up_ptime_spin.setRange(0, 200)
@@ -553,6 +557,7 @@ class SettingsDialogQt(QDialog):
         # Opus tuning
         lay.addWidget(QLabel("<b>Настройки Opus</b>"))
         opus_form = QFormLayout()
+        opus_form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         opus_s = self.controller.get_opus_settings()
         has_dred = self.controller.has_opus_dred()
 
