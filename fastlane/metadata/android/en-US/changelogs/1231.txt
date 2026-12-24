@@ -1,0 +1,4 @@
+• Bundled H.264 (OpenH264) video codec in Windows and Linux custom SDKs and wired mediastreamer plugins in Linux .deb
+• Windows: full Fusion dark palette (no light-on-light widgets), scrollable dialogs, camera mute button, custom ringtone picker
+• Linux: 2-row call and history toolbars, account-aware chat notifications, full modal dialog translations
+• Android: preserved state & video across rotation, video call header & camera mute, masked SIP password, video answer notification action

@@ -93,7 +93,7 @@
 1. Скачайте `zphone_*_amd64.deb` со страницы [Releases](https://github.com/liberioroberto0-stack/zphone/releases).
 2. Установите через `apt` (собранный `liblinphone 5.3` + `libopus 1.6.1 (DRED)` уже упакован внутрь пакета, а системные зависимости GTK 4, Libadwaita и GStreamer подтянутся автоматически):
    ```bash
-   sudo apt install ./zphone_1.2.30-1_amd64.deb
+   sudo apt install ./zphone_1.2.31-1_amd64.deb
    ```
 3. Запуск из меню приложений (**ZPhone**) или из терминала:
    ```bash

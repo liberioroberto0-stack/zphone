@@ -1,6 +1,6 @@
 param(
     [string]$SdkUrl = "https://download.linphone.org/releases/windows/sdk/linphone-sdk-win64-5.3.110.zip",
-    [string]$Version = "1.2.30"
+    [string]$Version = "1.2.31"
 )
 
 $ErrorActionPreference = "Stop"
