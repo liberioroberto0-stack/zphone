@@ -224,9 +224,9 @@ class MainWindow(Adw.ApplicationWindow):
         else:
             self.show_toast("Не удалось инициировать звонок — проверьте SIP-аккаунт и адрес")
 
-    def open_chat(self, peer_uri: str) -> None:
+    def open_chat(self, peer_uri: str, account_id: Optional[int] = None) -> None:
         self.view_stack.set_visible_child_name("chat")
-        self.chat_view.open_peer(peer_uri)
+        self.chat_view.open_peer(peer_uri, account_id=account_id)
 
     def open_settings(self, initial_page: Optional[str] = None) -> None:
         dlg = SettingsDialog(

@@ -404,4 +404,6 @@ class ChatView(Gtk.Box):
 
         box.append(content)
         win.set_content(box)
+        from ..i18n import translate_gtk_tree
+        translate_gtk_tree(win)
         win.present()

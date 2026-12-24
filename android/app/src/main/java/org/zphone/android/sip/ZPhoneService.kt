@@ -39,6 +39,9 @@ class ZPhoneService : Service() {
         const val ACTION_ACCEPT_VIDEO = "org.zphone.android.ACCEPT_VIDEO"
         const val ACTION_DECLINE = "org.zphone.android.DECLINE"
         const val ACTION_EXIT = "org.zphone.android.EXIT"
+        const val ACTION_OPEN_CHAT = "org.zphone.android.OPEN_CHAT"
+        const val EXTRA_PEER_URI = "peer_uri"
+        const val EXTRA_ACCOUNT_ID = "account_id"
 
         fun start(context: Context) {
             val i = Intent(context, ZPhoneService::class.java)
@@ -262,6 +265,15 @@ class ZPhoneService : Service() {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val acceptVideoPi = PendingIntent.getActivity(
+            this,
+            5,
+            Intent(this, MainActivity::class.java).apply {
+                action = ACTION_ACCEPT_VIDEO
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val declinePi = PendingIntent.getService(
             this,
             3,
@@ -269,7 +281,7 @@ class ZPhoneService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val title = I18n.tr(if (call.remoteVideo) "Входящий видеозвонок" else "Входящий звонок")
-        val notif = NotificationCompat.Builder(this, CHANNEL_INCOMING)
+        val builder = NotificationCompat.Builder(this, CHANNEL_INCOMING)
             .setSmallIcon(android.R.drawable.sym_call_incoming)
             .setContentTitle(title)
             .setContentText("${call.remoteName} (${call.remoteUri})")
@@ -280,6 +292,10 @@ class ZPhoneService : Service() {
             .setContentIntent(openPi)
             .setOngoing(true)
             .addAction(0, I18n.tr("Ответить"), acceptPi)
+        if (call.remoteVideo) {
+            builder.addAction(0, I18n.tr("Видео"), acceptVideoPi)
+        }
+        val notif = builder
             .addAction(0, I18n.tr("Отклонить"), declinePi)
             .build()
         nm.notify(NOTIF_CALL_ID, notif)
@@ -289,7 +305,12 @@ class ZPhoneService : Service() {
         val openPi = PendingIntent.getActivity(
             this,
             4,
-            Intent(this, MainActivity::class.java),
+            Intent(this, MainActivity::class.java).apply {
+                action = ACTION_OPEN_CHAT
+                putExtra(EXTRA_PEER_URI, msg.peerUri)
+                putExtra(EXTRA_ACCOUNT_ID, msg.accountId)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notif = NotificationCompat.Builder(this, CHANNEL_MESSAGES)

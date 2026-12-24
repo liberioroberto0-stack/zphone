@@ -210,11 +210,16 @@ class CallView(Gtk.Box):
         self.dtmf_revealer.set_child(dtmf_grid)
         self.active_container.append(self.dtmf_revealer)
 
-        # Call control dock
-        controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        # Call control dock (2 centered rows so it fits cleanly inside 380-460px width)
+        controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         controls.set_halign(Gtk.Align.CENTER)
         controls.set_margin_top(4)
         controls.set_margin_bottom(4)
+
+        row1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        row1.set_halign(Gtk.Align.CENTER)
+        row2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        row2.set_halign(Gtk.Align.CENTER)
 
         self.mute_btn = self._make_ctrl_btn("microphone-sensitivity-high-symbolic", "Выключить микрофон", self._on_mute)
         self.video_btn = self._make_ctrl_btn("camera-video-symbolic", "Включить / выключить видео", self._on_video)
@@ -230,19 +235,13 @@ class CallView(Gtk.Box):
         self.hangup_btn.set_tooltip_text("Завершить звонок")
         self.hangup_btn.connect("clicked", self._on_hangup)
 
-        for b in [
-            self.mute_btn,
-            self.video_btn,
-            self.cam_btn,
-            self.hold_btn,
-            self.dtmf_btn,
-            self.rec_btn,
-            self.transfer_btn,
-            self.stats_btn,
-            self.hangup_btn,
-        ]:
-            controls.append(b)
+        for b in [self.mute_btn, self.video_btn, self.cam_btn, self.hold_btn, self.dtmf_btn]:
+            row1.append(b)
+        for b in [self.rec_btn, self.transfer_btn, self.stats_btn, self.hangup_btn]:
+            row2.append(b)
 
+        controls.append(row1)
+        controls.append(row2)
         self.active_container.append(controls)
         self.append(self.active_container)
 

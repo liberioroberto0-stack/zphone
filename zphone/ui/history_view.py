@@ -46,11 +46,12 @@ class HistoryView(Gtk.Box):
         self.set_hexpand(True)
         self.set_vexpand(True)
 
-        # Toolbar: filters + search + clear
-        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        # Toolbar: filters on row 1, search + clear on row 2 (fits cleanly inside 380-460px)
+        bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
 
         filter_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         filter_box.add_css_class("linked")
+        filter_box.set_halign(Gtk.Align.CENTER)
         first_btn = None
         for fid, label in FILTERS:
             btn = Gtk.ToggleButton(label=label)
@@ -63,15 +64,17 @@ class HistoryView(Gtk.Box):
             filter_box.append(btn)
         bar.append(filter_box)
 
+        search_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.search_entry = Gtk.SearchEntry(placeholder_text="Поиск по имени или SIP URI...")
         self.search_entry.set_hexpand(True)
         self.search_entry.connect("search-changed", lambda _e: self.refresh())
-        bar.append(self.search_entry)
+        search_row.append(self.search_entry)
 
         clear_btn = Gtk.Button(label="Очистить")
         clear_btn.add_css_class("destructive-action")
         clear_btn.connect("clicked", self._on_clear_all)
-        bar.append(clear_btn)
+        search_row.append(clear_btn)
+        bar.append(search_row)
 
         self.append(bar)
 

@@ -111,7 +111,10 @@ class AccountEditorDialog(QDialog):
         self.setMinimumWidth(440)
 
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        inner = QWidget()
+        form = QFormLayout(inner)
 
         self.disp_edit = QLineEdit(self.acc.display_name)
         self.user_edit = QLineEdit(self.acc.username)
@@ -175,12 +178,14 @@ class AccountEditorDialog(QDialog):
         form.addRow("", self.en_cb)
         form.addRow("", self.def_cb)
 
-        layout.addLayout(form)
+        scroll.setWidget(inner)
+        layout.addWidget(scroll, 1)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        self.resize(470, 560)
         translate_qt_tree(self)
 
     def _on_accept(self) -> None:
@@ -218,7 +223,10 @@ class ContactEditorDialog(QDialog):
         self.setMinimumWidth(380)
 
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        inner = QWidget()
+        form = QFormLayout(inner)
 
         self.name_edit = QLineEdit(self.contact.name)
         self.uri_edit = QLineEdit(self.contact.sip_uri)
@@ -235,12 +243,14 @@ class ContactEditorDialog(QDialog):
         form.addRow("Организация:", self.org_edit)
         form.addRow("Заметки:", self.notes_edit)
         form.addRow("", self.fav_cb)
-        layout.addLayout(form)
+        scroll.setWidget(inner)
+        layout.addWidget(scroll, 1)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        self.resize(400, 320)
         translate_qt_tree(self)
 
     def _on_accept(self) -> None:
@@ -354,7 +364,7 @@ class SettingsDialogQt(QDialog):
         for a in self._accounts:
             tr_lbl = TRANSPORT_LABELS.get(a.transport, "UDP")
             tr_disp = f"{tr_lbl}:{a.port}" if a.port and a.port > 0 else f"{tr_lbl} (SRV)"
-            st = REG_STATE_RU.get(a.reg_state, a.reg_state)
+            st = tr(REG_STATE_RU.get(a.reg_state, a.reg_state))
             star = " ★" if a.is_default else ""
             item = QListWidgetItem(f"{a.display_name or a.username}{star} — {a.aor}  [{tr_disp}]  •  {st}")
             item.setData(Qt.UserRole, a.id)
@@ -446,9 +456,19 @@ class SettingsDialogQt(QDialog):
                 self.cam_combo.setCurrentIndex(i)
         self.cam_combo.currentIndexChanged.connect(self._on_cam_changed)
 
+        self.ring_file_edit = QLineEdit(self.controller.storage.get_setting("ringtone_path", ""))
+        self.ring_file_edit.setPlaceholderText("По умолчанию (встроенная мелодия .wav)")
+        self.ring_file_edit.editingFinished.connect(self._save_ringtone_path)
+        ring_browse_btn = QPushButton("Обзор...")
+        ring_browse_btn.clicked.connect(self._browse_ringtone)
+        ring_file_row = QHBoxLayout()
+        ring_file_row.addWidget(self.ring_file_edit, 1)
+        ring_file_row.addWidget(ring_browse_btn)
+
         form.addRow("Микрофон:", self.in_combo)
         form.addRow("Динамики / наушники:", self.out_combo)
         form.addRow("Устройство звонка:", self.ring_combo)
+        form.addRow("Мелодия звонка (.wav):", ring_file_row)
         form.addRow("Веб-камера:", self.cam_combo)
         lay.addLayout(form)
 
@@ -484,6 +504,21 @@ class SettingsDialogQt(QDialog):
             did = self._play[idx].id
             self.controller.storage.set_setting("audio_ringer_id", did)
             self.controller.engine.set_ringer_device(did)
+
+    def _save_ringtone_path(self) -> None:
+        self.controller.storage.set_setting("ringtone_path", self.ring_file_edit.text().strip())
+
+    def _browse_ringtone(self) -> None:
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            tr("Выберите мелодию звонка"),
+            self.ring_file_edit.text().strip(),
+            "WAV Audio (*.wav);;All Files (*)",
+        )
+        if path:
+            self.ring_file_edit.setText(path)
+            self._save_ringtone_path()
 
     def _on_cam_changed(self, idx: int) -> None:
         if 0 <= idx < len(self._cams):
@@ -780,6 +815,8 @@ class SettingsDialogQt(QDialog):
     def _build_about_tab(self) -> QWidget:
         import webbrowser
 
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
         w = QWidget()
         lay = QVBoxLayout(w)
 
@@ -797,7 +834,7 @@ class SettingsDialogQt(QDialog):
         info_form.addRow("Кодек Opus:", QLabel(f"<b>{opus_info}</b>"))
 
         repo_row = QHBoxLayout()
-        repo_lbl = QLabel(f'<a href="{APP_URL}">{APP_URL}</a>')
+        repo_lbl = QLabel(f'<a style="color:#62a0ea;" href="{APP_URL}">{APP_URL}</a>')
         repo_lbl.setOpenExternalLinks(True)
         repo_btn = QPushButton("Открыть GitHub")
         repo_btn.clicked.connect(lambda: webbrowser.open(APP_URL))
@@ -885,7 +922,8 @@ class SettingsDialogQt(QDialog):
         lay.addWidget(self.upd_progress)
 
         lay.addStretch()
-        return w
+        scroll.setWidget(w)
+        return scroll
 
     def _save_rec_dir(self) -> None:
         p = self.rec_edit.text().strip()

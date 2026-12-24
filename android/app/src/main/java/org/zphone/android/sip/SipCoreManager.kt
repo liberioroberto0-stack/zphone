@@ -969,8 +969,12 @@ class SipCoreManager(private val appContext: Context) {
             ?: accountIdForAddress(call.callLog.localAddress)
         val account = db.listAccounts().firstOrNull { it.id == accountId }
         val (encryption, mandatory) = mediaPolicy(account)
-        val params = (if (mandatory) createPolicyParams(c, encryption, true) else c.createCallParams(call)) ?: return
-        if (mandatory) accountMap[accountId]?.let { params.account = it }
+        val params = c.createCallParams(call) ?: return
+        if (mandatory) {
+            params.mediaEncryption = mediaEncToLinphone(encryption)
+            params.isMediaEncryptionMandatory = true
+            accountMap[accountId]?.let { params.account = it }
+        }
         params.isAudioEnabled = true
         params.isVideoEnabled = withVideo
         c.isMicEnabled = true
@@ -1054,8 +1058,14 @@ class SipCoreManager(private val appContext: Context) {
     fun blindTransfer(target: String) {
         val c = core ?: return
         val call = c.currentCall ?: c.calls.firstOrNull() ?: return
-        val enabledAccounts = db.listAccounts().filter { it.enabled }
-        val defDomain = (enabledAccounts.firstOrNull { it.isDefault } ?: enabledAccounts.firstOrNull())?.domain ?: ""
+        val callAcc = call.params.account
+        val callAccId = accountMap.entries.firstOrNull { it.value == callAcc }?.key
+            ?: accountIdForAddress(call.callLog.localAddress)
+        val allAccounts = db.listAccounts()
+        val enabledAccounts = allAccounts.filter { it.enabled }
+        val defDomain = allAccounts.firstOrNull { it.id == callAccId }?.domain
+            ?: (enabledAccounts.firstOrNull { it.isDefault } ?: enabledAccounts.firstOrNull())?.domain
+            ?: ""
         val addr = c.interpretUrl(normalizeSipUri(target, defDomain)) ?: return
         call.transferTo(addr)
     }
@@ -1435,9 +1445,26 @@ class SipCoreManager(private val appContext: Context) {
         _history.value = db.listCallHistory()
     }
 
+    private val _messagesRevision = MutableStateFlow(0L)
+    val messagesRevision: StateFlow<Long> = _messagesRevision.asStateFlow()
+
+    private val _pendingChatTarget = MutableStateFlow<ConversationAddress?>(null)
+    val pendingChatTarget: StateFlow<ConversationAddress?> = _pendingChatTarget.asStateFlow()
+
+    fun requestOpenChat(peerUri: String, accountId: Long) {
+        if (peerUri.isNotBlank()) {
+            _pendingChatTarget.value = ConversationAddress(normalizeSipUri(peerUri), accountId)
+        }
+    }
+
+    fun clearPendingChatTarget() {
+        _pendingChatTarget.value = null
+    }
+
     private fun refreshMessagesFlow() {
         _conversations.value = db.listConversations()
         _unreadCount.value = db.totalUnread()
+        _messagesRevision.value = _messagesRevision.value + 1L
     }
 
     private fun notifyServiceStatus() {

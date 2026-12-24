@@ -1721,7 +1721,12 @@ class PhoneController:
         self.engine.send_dtmf(call_id, digit)
 
     def blind_transfer(self, call_id: int, target_uri: str) -> int:
-        acc = self.storage.get_default_account()
+        call = self.active_calls.get(call_id)
+        acc = (
+            self.storage.get_account(call.account_id)
+            if (call and call.account_id)
+            else None
+        ) or self.storage.get_default_account()
         norm = normalize_sip_uri(target_uri, acc.domain if acc else "")
         return self.engine.blind_transfer(call_id, norm)
 

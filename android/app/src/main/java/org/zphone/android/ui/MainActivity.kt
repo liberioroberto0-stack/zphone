@@ -137,6 +137,14 @@ class MainActivity : ComponentActivity() {
                 intent.action = null
                 sipManager.declineIncoming()
             }
+            ZPhoneService.ACTION_OPEN_CHAT -> {
+                val peerUri = intent.getStringExtra(ZPhoneService.EXTRA_PEER_URI) ?: ""
+                val accountId = intent.getLongExtra(ZPhoneService.EXTRA_ACCOUNT_ID, 0L)
+                intent.action = null
+                if (peerUri.isNotBlank()) {
+                    sipManager.requestOpenChat(peerUri, accountId)
+                }
+            }
         }
     }
 }
@@ -149,7 +157,14 @@ fun ZPhoneRoot(mgr: SipCoreManager) {
     val activeCall by mgr.activeCall.collectAsState()
     val incomingCall by mgr.incomingCall.collectAsState()
     val unread by mgr.unreadCount.collectAsState()
+    val pendingChat by mgr.pendingChatTarget.collectAsState()
     val appLang by I18n.lang.collectAsState()
+
+    androidx.compose.runtime.LaunchedEffect(pendingChat) {
+        if (pendingChat != null) {
+            selectedTab = 1
+        }
+    }
 
     // Full-screen active call UI whenever a call is active (overlay second incoming call if any)
     if (activeCall != null && (incomingCall == null || incomingCall?.callId != activeCall?.callId)) {

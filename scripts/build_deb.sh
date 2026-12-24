@@ -70,6 +70,10 @@ install -m 0755 "$ENGINE_SO" "$STAGE/usr/lib/zphone/libzphone_engine.so"
 if [ -n "$CUSTOM_SDK_LIB" ] && [ -d "$CUSTOM_SDK_LIB" ]; then
     mkdir -p "$STAGE/usr/lib/zphone/sdklib"
     cp -a "$CUSTOM_SDK_LIB"/*.so* "$STAGE/usr/lib/zphone/sdklib/"
+    if [ -d "$CUSTOM_SDK_LIB/mediastreamer/plugins" ]; then
+        mkdir -p "$STAGE/usr/lib/zphone/sdkplugins"
+        cp -a "$CUSTOM_SDK_LIB/mediastreamer/plugins/"* "$STAGE/usr/lib/zphone/sdkplugins/" 2>/dev/null || true
+    fi
     if [ -f "$ZPHONE_CUSTOM_SDK_DIR/share/belr/grammars/vcard_grammar" ]; then
         cp -a "$ZPHONE_CUSTOM_SDK_DIR/share" "$STAGE/usr/lib/zphone/sdkshare"
     fi
@@ -91,6 +95,9 @@ fi
 if [ -d /usr/lib/zphone/sdkshare ]; then
     export ZPHONE_SDK_RESOURCES="/usr/lib/zphone/sdkshare"
 fi
+if [ -d /usr/lib/zphone/sdkplugins ]; then
+    export ZPHONE_SDK_PLUGINS="/usr/lib/zphone/sdkplugins"
+fi
 export PYTHONPATH="/usr/share/zphone${PYTHONPATH:+:$PYTHONPATH}"
 exec python3 -c 'import sys; from zphone.app import main; raise SystemExit(main(sys.argv[1:]))' "$@"
 EOF
@@ -106,7 +113,7 @@ Type=Application
 Name=ZPhone
 GenericName=SIP/ZRTP Softphone
 Comment=Современный Linux SIP/ZRTP софтфон с видео и SIP MESSAGE
-Exec=/usr/bin/zphone %u
+Exec=/usr/bin/zphone
 Icon=zphone
 Terminal=false
 Categories=Network;Telephony;AudioVideo;

@@ -1,7 +1,7 @@
 ; ZPhone Windows x64 Installer (Inno Setup)
 #define MyAppName "ZPhone"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.2"
+  #define MyAppVersion "1.2.30"
 #endif
 #define MyAppExeName "ZPhone.exe"
 

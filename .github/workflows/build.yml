@@ -77,6 +77,9 @@ jobs:
             if [ -d /usr/lib/zphone/sdkshare ]; then
               export ZPHONE_SDK_RESOURCES=/usr/lib/zphone/sdkshare
             fi
+            if [ -d /usr/lib/zphone/sdkplugins ]; then
+              export ZPHONE_SDK_PLUGINS=/usr/lib/zphone/sdkplugins
+            fi
             LD_LIBRARY_PATH=/usr/lib/zphone/sdklib PYTHONPATH=/usr/share/zphone python3 -c \
               "from pathlib import Path; from tempfile import TemporaryDirectory; from zphone.engine_bridge import PhoneController; from zphone.storage import Storage; tmp = TemporaryDirectory(); db = Storage(Path(tmp.name) / \"smoke.db\"); db.set_setting(\"update_check_enabled\", \"0\"); controller = PhoneController(db); assert not controller.is_demo, controller.engine_error; controller.start(); controller.stop(); db.close()"
           '

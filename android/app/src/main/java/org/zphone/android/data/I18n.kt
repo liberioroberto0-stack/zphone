@@ -188,6 +188,11 @@ object I18n {
         "ZPhone — SIP/ZRTP софтфон" to "ZPhone — SIP/ZRTP Softphone",
         "Открыть GitHub" to "Open GitHub",
         "Создатель: Halt" to "Author: Halt",
+        "Обязательное шифрование" to "Mandatory encryption",
+        "Использовать по умолчанию" to "Use as default",
+        "Нет" to "None",
+        "Камера" to "Camera",
+        "Видео" to "Video",
         "Выход" to "Exit"
     )
 

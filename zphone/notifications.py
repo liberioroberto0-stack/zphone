@@ -169,7 +169,7 @@ class NotificationManager:
         except Exception:
             pass
 
-    def notify_message(self, peer_name: str, peer_uri: str, body: str) -> None:
+    def notify_message(self, peer_name: str, peer_uri: str, body: str, account_id: int = 0) -> None:
         if not self.enabled:
             return
         self.sound.play_message_chime()
@@ -179,8 +179,8 @@ class NotificationManager:
             notif.set_body(preview)
             notif.set_priority(Gio.NotificationPriority.NORMAL)
             notif.set_default_action_and_target(
-                "app.open-chat", GLib.Variant.new_string(peer_uri)
+                "app.open-chat", GLib.Variant.new_string(f"{account_id}|{peer_uri}")
             )
-            self.app.send_notification(f"msg-{peer_uri}", notif)
+            self.app.send_notification(f"msg-{account_id}-{peer_uri}", notif)
         except Exception:
             pass

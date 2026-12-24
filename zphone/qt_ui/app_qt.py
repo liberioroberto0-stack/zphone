@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction, QIcon, QImage, QPixmap
+from PySide6.QtGui import QAction, QColor, QIcon, QImage, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -105,6 +105,9 @@ QLineEdit, QComboBox, QSpinBox, QListWidget {
     background: #232730; color: #f0f2f5; border: 1px solid #343a46;
     border-radius: 8px; padding: 6px 10px;
 }
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {
+    background: #1b1e25; color: #7b8494; border-color: #292e38;
+}
 QComboBox QAbstractItemView {
     background: #232730; color: #f0f2f5; border: 1px solid #343a46;
     selection-background-color: #1c71d8; selection-color: #ffffff;
@@ -113,12 +116,21 @@ QMenu {
     background: #232730; color: #f0f2f5; border: 1px solid #343a46;
 }
 QMenu::item:selected { background: #1c71d8; color: #ffffff; }
+QToolTip {
+    background-color: #232730; color: #f0f2f5; border: 1px solid #3a404e; padding: 4px 6px;
+}
+QProgressBar {
+    background: #232730; color: #f0f2f5; border: 1px solid #343a46;
+    border-radius: 6px; text-align: center; min-height: 18px;
+}
+QProgressBar::chunk { background: #1c71d8; border-radius: 5px; }
 QPushButton {
     background: #2a2f3a; color: #f0f2f5; border: 1px solid #3a404e;
     border-radius: 8px; padding: 6px 12px;
 }
 QPushButton:hover { background: #353c4a; }
 QPushButton:checked { background: #1c71d8; border-color: #3584e4; color: #ffffff; }
+QPushButton:disabled { background: #20242c; color: #7b8494; border-color: #2c313d; }
 QFrame#dialerCard {
     background: #22262f; border: 1px solid #313744; border-radius: 20px;
 }
@@ -571,14 +583,19 @@ class ZPhoneQtWindow(QMainWindow):
         self.dtmf_box.setVisible(False)
         ac.addWidget(self.dtmf_box)
 
-        # Controls
-        ctrl_row = QHBoxLayout()
+        # Controls (2-row grid + Hangup so it fits cleanly inside 390-470px width)
+        ctrl_grid = QGridLayout()
+        ctrl_grid.setSpacing(6)
         self.btn_mute = QPushButton("Микр.")
         self.btn_mute.setCheckable(True)
         self.btn_mute.clicked.connect(lambda: self.controller.toggle_mute())
         self.btn_vid = QPushButton("Видео")
         self.btn_vid.setCheckable(True)
         self.btn_vid.clicked.connect(self._toggle_video)
+        self.btn_cam = QPushButton("Камера")
+        self.btn_cam.setCheckable(True)
+        self.btn_cam.setToolTip("Выключить / включить камеру")
+        self.btn_cam.clicked.connect(self._toggle_camera)
         self.btn_hold = QPushButton("Hold")
         self.btn_hold.setCheckable(True)
         self.btn_hold.clicked.connect(self._toggle_hold)
@@ -597,9 +614,12 @@ class ZPhoneQtWindow(QMainWindow):
         self.btn_hangup.setObjectName("hangupBtn")
         self.btn_hangup.clicked.connect(self._hangup_current)
 
-        for b in (self.btn_mute, self.btn_vid, self.btn_hold, self.btn_dtmf, self.btn_rec, self.btn_xfer, self.btn_stats, self.btn_hangup):
-            ctrl_row.addWidget(b)
-        ac.addLayout(ctrl_row)
+        for col, b in enumerate((self.btn_mute, self.btn_vid, self.btn_cam, self.btn_hold)):
+            ctrl_grid.addWidget(b, 0, col)
+        for col, b in enumerate((self.btn_dtmf, self.btn_rec, self.btn_xfer, self.btn_stats)):
+            ctrl_grid.addWidget(b, 1, col)
+        ctrl_grid.addWidget(self.btn_hangup, 2, 0, 1, 4)
+        ac.addLayout(ctrl_grid)
 
         self.call_active_box.setVisible(False)
         lay.addWidget(self.call_active_box)
@@ -683,6 +703,8 @@ class ZPhoneQtWindow(QMainWindow):
 
         self.btn_mute.setChecked(self.controller.is_mic_muted())
         self.btn_vid.setChecked(call.has_video)
+        self.btn_cam.setEnabled(call.has_video)
+        self.btn_cam.setChecked(not call.camera_enabled)
         self.btn_hold.setChecked(call.is_paused)
         self.btn_rec.setChecked(call.is_recording)
         if not (call.has_video or call.remote_video):
@@ -744,6 +766,14 @@ class ZPhoneQtWindow(QMainWindow):
         call = self._selected_call()
         if call:
             self.controller.toggle_video(call.call_id)
+
+    def _toggle_camera(self) -> None:
+        call = self._selected_call()
+        if call:
+            self.controller.toggle_camera(call.call_id)
+            if not call.camera_enabled:
+                self.local_pip_lbl.clear()
+                self.local_pip_lbl.setVisible(False)
 
     def _toggle_hold(self) -> None:
         call = self._selected_call()
@@ -917,7 +947,7 @@ class ZPhoneQtWindow(QMainWindow):
         self.chat_hdr.setText(f"{name} ({self._current_peer_uri})")
         for m in self.controller.storage.get_messages(self._current_peer_uri, account_id=self._current_account_id):
             ts = datetime.datetime.fromtimestamp(m.timestamp).strftime("%H:%M")
-            prefix = "Вы" if m.direction == "out" else name
+            prefix = tr("Вы") if m.direction == "out" else name
             it = QListWidgetItem(f"[{ts}] {prefix}: {m.body}")
             if m.direction == "out":
                 it.setTextAlignment(Qt.AlignRight)
@@ -1188,6 +1218,25 @@ def main_qt(argv: Optional[List[str]] = None) -> int:
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(__version__)
     app.setQuitOnLastWindowClosed(False)
+    app.setStyle("Fusion")
+    dark_pal = QPalette()
+    dark_pal.setColor(QPalette.Window, QColor("#181a1f"))
+    dark_pal.setColor(QPalette.WindowText, QColor("#f0f2f5"))
+    dark_pal.setColor(QPalette.Base, QColor("#232730"))
+    dark_pal.setColor(QPalette.AlternateBase, QColor("#1e2128"))
+    dark_pal.setColor(QPalette.ToolTipBase, QColor("#232730"))
+    dark_pal.setColor(QPalette.ToolTipText, QColor("#f0f2f5"))
+    dark_pal.setColor(QPalette.Text, QColor("#f0f2f5"))
+    dark_pal.setColor(QPalette.Button, QColor("#2a2f3a"))
+    dark_pal.setColor(QPalette.ButtonText, QColor("#f0f2f5"))
+    dark_pal.setColor(QPalette.BrightText, QColor("#ffffff"))
+    dark_pal.setColor(QPalette.Link, QColor("#62a0ea"))
+    dark_pal.setColor(QPalette.Highlight, QColor("#1c71d8"))
+    dark_pal.setColor(QPalette.HighlightedText, QColor("#ffffff"))
+    dark_pal.setColor(QPalette.Disabled, QPalette.Text, QColor("#7b8494"))
+    dark_pal.setColor(QPalette.Disabled, QPalette.ButtonText, QColor("#7b8494"))
+    dark_pal.setColor(QPalette.Disabled, QPalette.WindowText, QColor("#7b8494"))
+    app.setPalette(dark_pal)
     app.setStyleSheet(QT_STYLESHEET)
 
     # Wire QTimer backend into PhoneController

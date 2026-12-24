@@ -340,6 +340,7 @@ class SettingsDialog(Adw.PreferencesWindow):
         root.append(btn_bar)
 
         win.set_content(root)
+        translate_gtk_tree(win)
         win.present()
 
     # =========================================================================

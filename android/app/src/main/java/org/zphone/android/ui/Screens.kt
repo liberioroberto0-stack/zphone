@@ -389,19 +389,21 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                 factory = { ctx -> TextureView(ctx).also { remoteTex = it } },
                 modifier = Modifier.fillMaxSize()
             )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = 104.dp, end = 12.dp)
-                    .size(108.dp, 148.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.Black)
-            ) {
-                AndroidView(
-                    factory = { ctx -> TextureView(ctx).also { previewTex = it } },
-                    modifier = Modifier.fillMaxSize()
-                )
+            if (call.cameraEnabled) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(top = 136.dp, end = 12.dp)
+                        .size(108.dp, 148.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black)
+                ) {
+                    AndroidView(
+                        factory = { ctx -> TextureView(ctx).also { previewTex = it } },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         } else {
             Column(
@@ -420,7 +422,7 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
             }
         }
 
-        // Top ZRTP SAS Card (+ Opus DRED limit visible in both audio and video calls)
+        // Top ZRTP SAS Card (+ Video peer/duration header + Opus DRED limit visible in both audio and video calls)
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -429,6 +431,33 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            if (call.hasVideo || call.remoteVideo) {
+                Surface(
+                    color = Color(0xAA0E1015),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            call.remoteName,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            "${call.state} • ${formatDuration(maxOf(elapsed, call.durationSec))}",
+                            color = Color(0xFFD0D7E2),
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
@@ -595,6 +624,13 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                     )
                 }
                 if (call.hasVideo) {
+                    IconButton(onClick = { mgr.toggleCamera() }) {
+                        Icon(
+                            if (call.cameraEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                            contentDescription = "Камера",
+                            tint = if (call.cameraEnabled) Color.White else Color(0xFFE05252)
+                        )
+                    }
                     IconButton(onClick = { mgr.switchCamera() }) {
                         Icon(Icons.Default.Cameraswitch, contentDescription = "Сменить камеру", tint = Color.White)
                     }
@@ -718,6 +754,16 @@ fun ChatScreen(mgr: SipCoreManager, initialPeer: String?, onClearInitial: () -> 
     var activeConversation by remember { mutableStateOf<ConversationAddress?>(null) }
     var showNewDialog by remember { mutableStateOf(false) }
 
+    val msgRev by mgr.messagesRevision.collectAsState()
+    val pendingChat by mgr.pendingChatTarget.collectAsState()
+
+    LaunchedEffect(pendingChat) {
+        if (pendingChat != null) {
+            activeConversation = pendingChat
+            mgr.clearPendingChatTarget()
+        }
+    }
+
     LaunchedEffect(initialPeer) {
         if (!initialPeer.isNullOrBlank()) {
             activeConversation = mgr.conversationAddress(initialPeer)
@@ -730,7 +776,7 @@ fun ChatScreen(mgr: SipCoreManager, initialPeer: String?, onClearInitial: () -> 
         val peer = chat.peerUri
         val accountId = chat.accountId
         var draft by remember(chat) { mutableStateOf("") }
-        val msgs = remember(conversations, chat) { mgr.db.getMessages(peer, accountId) }
+        val msgs = remember(conversations, chat, msgRev) { mgr.db.getMessages(peer, accountId) }
         val fmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
         val listState = rememberLazyListState()
 
@@ -1750,9 +1796,11 @@ fun SettingsScreen(mgr: SipCoreManager) {
             title = { Text(I18n.tr("Премиум-функция Opus DRED")) },
             text = {
                 Text(
-                    "DRED (libopus 1.6.1) — премиум-функция.\n\n" +
-                        "Без ключа активации звонки через Opus с включённым DRED ограничены ${BuildConfig.CALL_LIMIT_SEC} секундами.\n\n" +
-                        "Обычный Opus (без DRED) и остальные кодеки работают без ограничений. Ввести ключ можно в разделе «Активация ZPhone» ниже."
+                    I18n.tr(
+                        "DRED (libopus 1.6.1) — премиум-функция.\n\n" +
+                            "Без ключа активации звонки через Opus с включённым DRED ограничены ${BuildConfig.CALL_LIMIT_SEC} секундами.\n\n" +
+                            "Обычный Opus (без DRED) и остальные кодеки работают без ограничений. Ввести ключ можно в разделе «Активация ZPhone» ниже."
+                    )
                 )
             },
             confirmButton = {
@@ -1773,10 +1821,12 @@ fun SettingsScreen(mgr: SipCoreManager) {
         var port by remember(orig) { mutableStateOf((orig?.port ?: 0).toString()) }
         var transport by remember(orig) { mutableIntStateOf(orig?.transport ?: 2) } // 2=TLS, 1=TCP, 0=UDP
         var encryption by remember(orig) { mutableIntStateOf(orig?.encryption ?: 2) } // 2=ZRTP, 1=SRTP, 3=DTLS, 0=None
+        var mandatoryEnc by remember(orig) { mutableStateOf(orig?.mandatoryEncryption ?: false) }
         var proxy by remember(orig) { mutableStateOf(orig?.outboundProxy ?: "") }
         var stun by remember(orig) { mutableStateOf(orig?.stunServer ?: "") }
         var ice by remember(orig) { mutableStateOf(orig?.iceEnabled ?: true) }
         var enabled by remember(orig) { mutableStateOf(orig?.enabled ?: true) }
+        var isDef by remember(orig) { mutableStateOf(orig?.isDefault ?: accounts.isEmpty()) }
 
         AlertDialog(
             onDismissRequest = { showAccountDialog = false },
@@ -1789,7 +1839,13 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     OutlinedTextField(value = disp, onValueChange = { disp = it }, label = { Text(I18n.tr("Имя")) }, singleLine = true)
                     OutlinedTextField(value = user, onValueChange = { user = it }, label = { Text(I18n.tr("SIP пользователь")) }, singleLine = true)
                     OutlinedTextField(value = authUser, onValueChange = { authUser = it }, label = { Text(I18n.tr("Auth ID (опц.)")) }, singleLine = true)
-                    OutlinedTextField(value = pass, onValueChange = { pass = it }, label = { Text(I18n.tr("Пароль")) }, singleLine = true)
+                    OutlinedTextField(
+                        value = pass,
+                        onValueChange = { pass = it },
+                        label = { Text(I18n.tr("Пароль")) },
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        singleLine = true
+                    )
                     OutlinedTextField(value = domain, onValueChange = { domain = it }, label = { Text(I18n.tr("SIP-домен / сервер")) }, singleLine = true)
                     OutlinedTextField(
                         value = port,
@@ -1813,13 +1869,17 @@ fun SettingsScreen(mgr: SipCoreManager) {
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf(2 to "ZRTP", 1 to "SRTP", 3 to "DTLS", 0 to "Нет").forEach { (code, label) ->
+                        listOf(2 to "ZRTP", 1 to "SRTP", 3 to "DTLS", 0 to I18n.tr("Нет")).forEach { (code, label) ->
                             if (encryption == code) {
                                 Button(onClick = { encryption = code }) { Text(label) }
                             } else {
                                 OutlinedButton(onClick = { encryption = code }) { Text(label) }
                             }
                         }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = mandatoryEnc, onCheckedChange = { mandatoryEnc = it })
+                        Text(I18n.tr("Обязательное шифрование"))
                     }
                     OutlinedTextField(value = proxy, onValueChange = { proxy = it }, label = { Text(I18n.tr("Outbound Proxy (опц.)")) }, singleLine = true)
                     OutlinedTextField(value = stun, onValueChange = { stun = it }, label = { Text(I18n.tr("STUN-сервер (опц.)")) }, singleLine = true)
@@ -1830,6 +1890,10 @@ fun SettingsScreen(mgr: SipCoreManager) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = enabled, onCheckedChange = { enabled = it })
                         Text(I18n.tr("Аккаунт включён"))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = isDef, onCheckedChange = { isDef = it })
+                        Text(I18n.tr("Использовать по умолчанию"))
                     }
                 }
             },
@@ -1850,8 +1914,9 @@ fun SettingsScreen(mgr: SipCoreManager) {
                                 stunServer = stun.trim(),
                                 iceEnabled = ice,
                                 encryption = encryption,
+                                mandatoryEncryption = mandatoryEnc,
                                 enabled = enabled,
-                                isDefault = orig?.isDefault ?: true
+                                isDefault = isDef
                             )
                         )
                         showAccountDialog = false

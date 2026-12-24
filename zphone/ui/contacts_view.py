@@ -228,4 +228,6 @@ class ContactsView(Gtk.Box):
         root_box.append(btn_bar)
 
         win.set_content(root_box)
+        from ..i18n import translate_gtk_tree
+        translate_gtk_tree(win)
         win.present()

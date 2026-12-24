@@ -174,10 +174,17 @@ class ZPhoneApplication(Adw.Application):
             self.controller.decline_call(call_id)
 
     def _action_open_chat(self, _act, param: GLib.Variant) -> None:
-        peer_uri = param.get_string()
+        raw = param.get_string()
+        account_id: Optional[int] = None
+        peer_uri = raw
+        if "|" in raw:
+            acc_str, uri_part = raw.split("|", 1)
+            if acc_str.isdigit():
+                account_id = int(acc_str)
+                peer_uri = uri_part
         self.show_window()
         if self.window:
-            self.window.open_chat(peer_uri)
+            self.window.open_chat(peer_uri, account_id=account_id)
 
     def _apply_notification_settings(self) -> None:
         if not self.storage or not self.notifications:
@@ -221,16 +228,19 @@ class ZPhoneApplication(Adw.Application):
 
     def _on_message_received(self, msg: ChatMessage) -> None:
         if self.notifications:
-            # Notify if window is hidden or user isn't actively looking at this chat
+            # Notify if window is hidden or user isn't actively looking at this exact account+peer chat
             viewing_same = (
                 self.window is not None
                 and self.window.get_visible()
                 and self.window.is_active()
                 and self.window.view_stack.get_visible_child_name() == "chat"
-                and self.window.chat_view.current_peer_uri == msg.peer_uri
+                and (self.window.chat_view.current_peer_uri or "").lower() == (msg.peer_uri or "").lower()
+                and self.window.chat_view.current_account_id == msg.account_id
             )
             if not viewing_same:
-                self.notifications.notify_message(msg.peer_name, msg.peer_uri, msg.body)
+                self.notifications.notify_message(
+                    msg.peer_name, msg.peer_uri, msg.body, account_id=msg.account_id
+                )
         self._update_tray()
 
     def _update_tray(self) -> None:

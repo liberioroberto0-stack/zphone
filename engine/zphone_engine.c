@@ -832,6 +832,10 @@ ZPhoneEngine *zphone_engine_create(
         return NULL;
     }
     linphone_factory_set_top_resources_dir(factory, resources);
+    const char *plugins_dir = getenv("ZPHONE_SDK_PLUGINS");
+    if (plugins_dir && plugins_dir[0] && access(plugins_dir, R_OK) == 0) {
+        linphone_factory_set_msplugins_dir(factory, plugins_dir);
+    }
 #endif
     eng->core = linphone_factory_create_core_3(
         factory,
@@ -845,7 +849,11 @@ ZPhoneEngine *zphone_engine_create(
     }
 
     linphone_core_set_user_data(eng->core, eng);
-    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.1.4");
+#ifdef _WIN32
+    linphone_core_set_user_agent(eng->core, "ZPhone-Windows", "1.2.30");
+#else
+    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.2.30");
+#endif
     linphone_core_enable_dns_srv(eng->core, TRUE);
     linphone_core_enable_echo_cancellation(eng->core, TRUE);
 
