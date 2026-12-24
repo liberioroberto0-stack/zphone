@@ -73,6 +73,10 @@ jobs:
             -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" \
             -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/sdk-out" \
             -DENABLE_OPUS=ON \
+            -DENABLE_VIDEO=ON \
+            -DENABLE_NON_FREE_FEATURES=ON \
+            -DENABLE_OPENH264=ON \
+            -DENABLE_EMBEDDED_OPENH264=ON \
             -DENABLE_UNIT_TESTS=OFF \
             -DENABLE_TESTS_COMPONENT=OFF \
             -DENABLE_DOC=OFF \
@@ -147,6 +151,10 @@ jobs:
             "-DENABLE_OPUS=ON" `
             "-DOPUS_DRED=ON" `
             "-DOPUS_DEEP_PLC=ON" `
+            "-DENABLE_VIDEO=ON" `
+            "-DENABLE_NON_FREE_FEATURES=ON" `
+            "-DENABLE_OPENH264=ON" `
+            "-DENABLE_EMBEDDED_OPENH264=ON" `
             "-DENABLE_AV1=OFF" `
             "-DENABLE_VPX=OFF" `
             "-DENABLE_FFMPEG=OFF" `
