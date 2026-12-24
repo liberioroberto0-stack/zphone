@@ -180,6 +180,9 @@ jobs:
             "-DENABLE_OPENH264=ON" `
             "-DBUILD_OPENH264=OFF" `
             "-DWITH_OpenH264=$SdkOut" `
+            "-DENABLE_AMRNB=OFF" `
+            "-DENABLE_AMRWB=OFF" `
+            "-DENABLE_PQCRYPTO=OFF" `
             "-DENABLE_AV1=OFF" `
             "-DENABLE_VPX=OFF" `
             "-DENABLE_FFMPEG=OFF" `
@@ -199,7 +202,7 @@ jobs:
             "-DENABLE_STRICT=OFF" `
             "-DENABLE_WINDOWS_TOOLS_CHECK=OFF"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build linphone-sdk/build --config Release --parallel
+          cmake --build linphone-sdk/build --config Release --parallel -- /v:m
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --install linphone-sdk/build --config Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
