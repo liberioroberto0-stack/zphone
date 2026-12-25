@@ -709,6 +709,10 @@ class SipCoreManager(private val appContext: Context) {
         c.uploadBandwidth = 512
         c.downloadBandwidth = 1024
         c.preferredFramerate = 15.0f
+        try {
+            c.config.setInt("rtp", "rtcp_fb_implicit_rtcp_fb", 1)
+        } catch (_: Exception) {
+        }
         val vpol = factory.createVideoActivationPolicy()
         vpol.automaticallyAccept = true
         vpol.automaticallyInitiate = false

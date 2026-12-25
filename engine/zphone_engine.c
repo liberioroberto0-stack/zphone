@@ -853,9 +853,9 @@ ZPhoneEngine *zphone_engine_create(
     linphone_core_clear_accounts(eng->core);
     linphone_core_clear_all_auth_info(eng->core);
 #ifdef _WIN32
-    linphone_core_set_user_agent(eng->core, "ZPhone-Windows", "1.2.37");
+    linphone_core_set_user_agent(eng->core, "ZPhone-Windows", "1.2.38");
 #else
-    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.2.37");
+    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.2.38");
 #endif
     linphone_core_enable_dns_srv(eng->core, TRUE);
     linphone_core_enable_echo_cancellation(eng->core, TRUE);
@@ -907,6 +907,14 @@ ZPhoneEngine *zphone_engine_create(
     linphone_core_set_upload_bandwidth(eng->core, 512);
     linphone_core_set_download_bandwidth(eng->core, 1024);
     linphone_core_set_preferred_framerate(eng->core, 15.0f);
+    /* Enable RFC 4585/5104 implicit RTCP-FB (PLI/FIR/TMMBR) inside RTP/AVP so remote clients
+       (Groundwire, FreeSWITCH, mobile) get instant IDR keyframes on PLI/FIR and macroblocks clear immediately. */
+    {
+        LinphoneConfig *cfg = linphone_core_get_config(eng->core);
+        if (cfg) {
+            linphone_config_set_int(cfg, "rtp", "rtcp_fb_implicit_rtcp_fb", 1);
+        }
+    }
 
     /* Prioritize H264 and VP8 ahead of software AV1 (libaom CPU encoding is too slow
        for real-time calls and can stall remote decoders; users can still enable AV1 in Settings). */
@@ -1292,6 +1300,7 @@ int zphone_engine_call_v2(
     }
     linphone_call_params_enable_audio(params, TRUE);
     linphone_call_params_enable_video(params, with_video ? TRUE : FALSE);
+    linphone_call_params_enable_implicit_rtcp_fb(params, TRUE);
     linphone_call_params_set_video_direction(
         params,
         with_video ? LinphoneMediaDirectionSendRecv : LinphoneMediaDirectionInactive
@@ -1355,6 +1364,7 @@ int zphone_engine_accept_call_v2(ZPhoneEngine *engine, int call_id, int with_vid
     if (!params) return -1;
     linphone_call_params_enable_audio(params, TRUE);
     linphone_call_params_enable_video(params, with_video ? TRUE : FALSE);
+    linphone_call_params_enable_implicit_rtcp_fb(params, TRUE);
     linphone_call_params_set_video_direction(
         params,
         with_video ? LinphoneMediaDirectionSendRecv : LinphoneMediaDirectionInactive
@@ -1418,6 +1428,7 @@ int zphone_engine_set_call_video(ZPhoneEngine *engine, int call_id, int enable_v
 
     LinphoneCallParams *params = linphone_core_create_call_params(engine->core, slot->call);
     linphone_call_params_enable_video(params, enable_video ? TRUE : FALSE);
+    linphone_call_params_enable_implicit_rtcp_fb(params, TRUE);
     linphone_call_params_set_video_direction(
         params,
         enable_video ? LinphoneMediaDirectionSendRecv : LinphoneMediaDirectionInactive
