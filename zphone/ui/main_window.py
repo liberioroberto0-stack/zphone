@@ -6,7 +6,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, GObject, Gtk
+from gi.repository import Adw, Gio, GObject, Gtk, Pango
 
 from ..engine_bridge import DemoEngine, PhoneController
 from ..i18n import tr, translate_gtk_tree
@@ -105,40 +105,48 @@ class MainWindow(Adw.ApplicationWindow):
             self.demo_banner.connect("button-clicked", lambda b: b.set_revealed(False))
             toolbar_view.add_top_bar(self.demo_banner)
 
-        # Incoming call banner (shown over all tabs when ringing)
+        # Incoming call banner (2-row layout so buttons never clip in compact 380-460px window)
         self.incoming_revealer = Gtk.Revealer()
         self.incoming_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
-        in_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        in_bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         in_bar.add_css_class("incoming-banner")
 
+        in_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         in_icon = Gtk.Image.new_from_icon_name("call-incoming-symbolic")
-        in_bar.append(in_icon)
+        in_top.append(in_icon)
 
         in_txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         in_txt.set_hexpand(True)
         self.incoming_title = Gtk.Label(label="Входящий звонок", xalign=0)
         self.incoming_title.add_css_class("heading")
+        self.incoming_title.set_ellipsize(Pango.EllipsizeMode.END)
         self.incoming_sub = Gtk.Label(label="", xalign=0)
         self.incoming_sub.add_css_class("caption")
+        self.incoming_sub.set_ellipsize(Pango.EllipsizeMode.END)
         in_txt.append(self.incoming_title)
         in_txt.append(self.incoming_sub)
-        in_bar.append(in_txt)
+        in_top.append(in_txt)
+        in_bar.append(in_top)
+
+        in_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        in_btns.set_homogeneous(True)
 
         acc_audio_btn = Gtk.Button(label="Ответить")
         acc_audio_btn.add_css_class("call-green-btn")
         acc_audio_btn.connect("clicked", lambda _b: self._accept_incoming(False))
-        in_bar.append(acc_audio_btn)
+        in_btns.append(acc_audio_btn)
 
         self.acc_video_btn = Gtk.Button(label="С видео")
         self.acc_video_btn.add_css_class("suggested-action")
         self.acc_video_btn.connect("clicked", lambda _b: self._accept_incoming(True))
-        in_bar.append(self.acc_video_btn)
+        in_btns.append(self.acc_video_btn)
 
         dec_btn = Gtk.Button(label="Отклонить")
         dec_btn.add_css_class("destructive-action")
         dec_btn.connect("clicked", lambda _b: self._decline_incoming())
-        in_bar.append(dec_btn)
+        in_btns.append(dec_btn)
 
+        in_bar.append(in_btns)
         self.incoming_revealer.set_child(in_bar)
         toolbar_view.add_top_bar(self.incoming_revealer)
 
@@ -218,6 +226,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.toast_overlay.add_toast(Adw.Toast.new(tr(message)))
 
     def start_call(self, target_uri: str, with_video: bool, account_id: Optional[int] = None) -> None:
+        if self._incoming_call_id is not None:
+            self._accept_incoming(with_video)
+            return
         cid = self.controller.make_call(target_uri, with_video=with_video, account_id=account_id)
         if cid > 0:
             self.view_stack.set_visible_child_name("call")
@@ -289,7 +300,7 @@ class MainWindow(Adw.ApplicationWindow):
     def _on_calls_changed(self) -> None:
         incoming: Optional[ActiveCall] = None
         for c in self.controller.active_calls.values():
-            if c.state == "incoming":
+            if c.state in ("incoming", "incoming_early_media"):
                 incoming = c
                 break
 
@@ -308,8 +319,11 @@ class MainWindow(Adw.ApplicationWindow):
     def _accept_incoming(self, with_video: bool) -> None:
         if self._incoming_call_id is not None:
             cid = self._incoming_call_id
-            self.controller.accept_call(cid, with_video=with_video)
-            self.view_stack.set_visible_child_name("call")
+            ok = self.controller.accept_call(cid, with_video=with_video)
+            if ok:
+                self.view_stack.set_visible_child_name("call")
+            else:
+                self.show_toast("Не удалось ответить на входящий звонок")
 
     def _decline_incoming(self) -> None:
         if self._incoming_call_id is not None:

@@ -216,7 +216,8 @@ class ZPhoneApplication(Adw.Application):
         if not self.controller or not self.notifications:
             return
         incoming_ids = {
-            c.call_id for c in self.controller.active_calls.values() if c.state == "incoming"
+            c.call_id for c in self.controller.active_calls.values()
+            if c.state in ("incoming", "incoming_early_media")
         }
         for cid in list(self._notified_call_ids):
             if cid not in incoming_ids:

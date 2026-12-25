@@ -110,6 +110,7 @@ RU_TO_EN: Dict[str, str] = {
     "SIP-прокси / Outbound Proxy (опц., напр. proxy.example.com:5060)": "SIP Proxy / Outbound Proxy (opt., e.g. proxy.example.com:5060)",
     "SIP-прокси (Outbound Proxy):": "SIP Proxy (Outbound Proxy):",
     "proxy.example.com:5060 (опционально)": "proxy.example.com:5060 (optional)",
+    "Не удалось ответить на входящий звонок": "Failed to answer incoming call",
     "Камера": "Camera",
     "Выключить / включить камеру": "Mute / unmute camera",
     "Мелодия звонка (.wav):": "Ringtone (.wav):",

@@ -850,9 +850,9 @@ ZPhoneEngine *zphone_engine_create(
 
     linphone_core_set_user_data(eng->core, eng);
 #ifdef _WIN32
-    linphone_core_set_user_agent(eng->core, "ZPhone-Windows", "1.2.32");
+    linphone_core_set_user_agent(eng->core, "ZPhone-Windows", "1.2.33");
 #else
-    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.2.32");
+    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.2.33");
 #endif
     linphone_core_enable_dns_srv(eng->core, TRUE);
     linphone_core_enable_echo_cancellation(eng->core, TRUE);
@@ -1315,6 +1315,9 @@ int zphone_engine_accept_call_v2(ZPhoneEngine *engine, int call_id, int with_vid
 
     int rc = (int)linphone_call_accept_with_params(slot->call, params);
     linphone_call_params_unref(params);
+    if (rc != 0 && !mandatory) {
+        rc = (int)linphone_call_accept(slot->call);
+    }
     return rc;
 }
 

@@ -1,0 +1,2 @@
+• Linux: fixed incoming call banner layout (2-row compact bar without button clipping) and answering incoming calls from the dialer button
+• Linux / Windows: added incoming_early_media handling and resilient linphone_call_accept fallback when answering calls

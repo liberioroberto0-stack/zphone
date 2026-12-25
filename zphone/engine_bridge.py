@@ -1667,15 +1667,16 @@ class PhoneController:
             self.selected_call_id = cid
         return cid
 
-    def accept_call(self, call_id: int, with_video: bool = False) -> None:
+    def accept_call(self, call_id: int, with_video: bool = False) -> bool:
         call = self.active_calls.get(call_id)
         if call is None:
-            return
+            return False
         account = self.storage.get_account(call.account_id) if call.account_id else None
         encryption, mandatory = self._media_policy(account)
         self.emit("stop_ringing")
         self.selected_call_id = call_id
-        self.engine.accept_call(call_id, with_video, encryption if mandatory else -1, mandatory)
+        rc = self.engine.accept_call(call_id, with_video, encryption if mandatory else -1, mandatory)
+        return rc == 0
 
     def decline_call(self, call_id: int) -> None:
         self.emit("stop_ringing")
@@ -1842,8 +1843,10 @@ class PhoneController:
                 if call_id in self._call_limit_deadlines:
                     self._stop_opus_limit_timer(call_id=call_id, emit_change=False)
 
-            if state == "incoming":
-                self.emit("incoming_call", call)
+            if state in ("incoming", "incoming_early_media"):
+                if not getattr(call, "_incoming_notified", False):
+                    call._incoming_notified = True
+                    self.emit("incoming_call", call)
 
             if state in ("end", "error", "released") and not call.logged:
                 call.logged = True

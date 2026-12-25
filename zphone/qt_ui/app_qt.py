@@ -637,7 +637,10 @@ class ZPhoneQtWindow(QMainWindow):
 
     def _refresh_calls(self) -> None:
         # Incoming banner
-        inc = next((c for c in self.controller.active_calls.values() if c.state == "incoming"), None)
+        inc = next(
+            (c for c in self.controller.active_calls.values() if c.state in ("incoming", "incoming_early_media")),
+            None,
+        )
         if inc:
             self._incoming_call_id = inc.call_id
             kind = tr("Входящий видеозвонок" if inc.remote_video else "Входящий звонок")
