@@ -722,7 +722,7 @@ class SipCoreManager(private val appContext: Context) {
             others.filter { it.mimeType.equals("AV1", ignoreCase = true) }.forEach { it.enable(false) }
             val reordered = (h264 + vp8 + others).toTypedArray()
             if (reordered.isNotEmpty()) {
-                c.videoPayloadTypes = reordered
+                c.setVideoPayloadTypes(reordered)
             }
         } catch (_: Exception) {
         }
