@@ -853,9 +853,9 @@ ZPhoneEngine *zphone_engine_create(
     linphone_core_clear_accounts(eng->core);
     linphone_core_clear_all_auth_info(eng->core);
 #ifdef _WIN32
-    linphone_core_set_user_agent(eng->core, "ZPhone-Windows", "1.2.36");
+    linphone_core_set_user_agent(eng->core, "ZPhone-Windows", "1.2.37");
 #else
-    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.2.36");
+    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.2.37");
 #endif
     linphone_core_enable_dns_srv(eng->core, TRUE);
     linphone_core_enable_echo_cancellation(eng->core, TRUE);
@@ -903,6 +903,10 @@ ZPhoneEngine *zphone_engine_create(
     linphone_core_enable_video_capture(eng->core, TRUE);
     linphone_core_enable_video_display(eng->core, TRUE);
     linphone_core_enable_self_view(eng->core, TRUE);
+    /* Cap video bitrate & framerate to avoid 30KB UDP micro-bursts that drop IDR keyframes over NAT/mobile */
+    linphone_core_set_upload_bandwidth(eng->core, 512);
+    linphone_core_set_download_bandwidth(eng->core, 1024);
+    linphone_core_set_preferred_framerate(eng->core, 15.0f);
 
     /* Prioritize H264 and VP8 ahead of software AV1 (libaom CPU encoding is too slow
        for real-time calls and can stall remote decoders; users can still enable AV1 in Settings). */

@@ -8,7 +8,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Graphene", "1.0")
-from gi.repository import Adw, Gdk, GLib, Graphene, Gtk
+from gi.repository import Adw, Gdk, GLib, Graphene, Gtk, Pango
 
 from ..engine_bridge import PhoneController, VIDEO_PREVIEW, VIDEO_REMOTE
 from ..i18n import tr, translate_gtk_tree
@@ -213,6 +213,8 @@ class CallView(Gtk.Box):
         self.qos_label = Gtk.Label(label="00:00")
         self.qos_label.add_css_class("qos-pill")
         self.qos_label.set_valign(Gtk.Align.CENTER)
+        self.qos_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.qos_label.set_max_width_chars(28)
         top_row.append(self.qos_label)
 
         top_overlay.append(top_row)

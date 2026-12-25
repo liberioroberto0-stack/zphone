@@ -706,6 +706,9 @@ class SipCoreManager(private val appContext: Context) {
         // Video capture & display enabled; accept incoming video, don't force on audio calls
         c.isVideoCaptureEnabled = true
         c.isVideoDisplayEnabled = true
+        c.uploadBandwidth = 512
+        c.downloadBandwidth = 1024
+        c.preferredFramerate = 15.0f
         val vpol = factory.createVideoActivationPolicy()
         vpol.automaticallyAccept = true
         vpol.automaticallyInitiate = false
