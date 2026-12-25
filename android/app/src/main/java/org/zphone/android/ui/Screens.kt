@@ -4,8 +4,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.SurfaceTexture
 import android.net.Uri
 import android.view.TextureView
+import android.view.View
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -345,6 +347,44 @@ fun DialerScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
 // 2. ACTIVE CALL SCREEN (Video + PiP + ZRTP SAS + Controls)
 // ============================================================================
 @Composable
+private fun LinphoneVideoTexture(
+    modifier: Modifier = Modifier,
+    onAttach: (TextureView) -> Unit,
+    onDetach: () -> Unit
+) {
+    DisposableEffect(Unit) {
+        onDispose { onDetach() }
+    }
+    AndroidView(
+        factory = { ctx ->
+            TextureView(ctx).apply {
+                setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                if (isAvailable) {
+                    onAttach(this)
+                } else {
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+                            onAttach(this@apply)
+                        }
+
+                        override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {}
+
+                        override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                            onDetach()
+                            return true
+                        }
+
+                        override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {}
+                    }
+                }
+            }
+        },
+        modifier = modifier,
+        onRelease = { onDetach() }
+    )
+}
+
+@Composable
 fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
     var showDtmf by remember { mutableStateOf(false) }
     var dtmfBuffer by remember(call.callId) { mutableStateOf("") }
@@ -373,21 +413,10 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
             .background(Color(0xFF0E1015))
     ) {
         if (call.hasVideo || call.remoteVideo) {
-            var remoteTex by remember { mutableStateOf<TextureView?>(null) }
-            var previewTex by remember { mutableStateOf<TextureView?>(null) }
-
-            DisposableEffect(remoteTex, previewTex) {
-                if (remoteTex != null || previewTex != null) {
-                    mgr.attachVideoViews(remoteTex, previewTex)
-                }
-                onDispose {
-                    mgr.attachVideoViews(null, null)
-                }
-            }
-
-            AndroidView(
-                factory = { ctx -> TextureView(ctx).also { remoteTex = it } },
-                modifier = Modifier.fillMaxSize()
+            LinphoneVideoTexture(
+                modifier = Modifier.fillMaxSize(),
+                onAttach = { mgr.attachRemoteVideoView(it) },
+                onDetach = { mgr.attachRemoteVideoView(null) }
             )
             if (call.cameraEnabled) {
                 Box(
@@ -395,13 +424,14 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                         .align(Alignment.TopEnd)
                         .statusBarsPadding()
                         .padding(top = 136.dp, end = 12.dp)
-                        .size(108.dp, 148.dp)
+                        .size(92.dp, 124.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color.Black)
                 ) {
-                    AndroidView(
-                        factory = { ctx -> TextureView(ctx).also { previewTex = it } },
-                        modifier = Modifier.fillMaxSize()
+                    LinphoneVideoTexture(
+                        modifier = Modifier.fillMaxSize(),
+                        onAttach = { mgr.attachPreviewVideoView(it) },
+                        onDetach = { mgr.attachPreviewVideoView(null) }
                     )
                 }
             }

@@ -556,7 +556,7 @@ class ZPhoneQtWindow(QMainWindow):
         vid_row.addWidget(self.remote_vid_lbl, 1)
 
         self.local_pip_lbl = QLabel()
-        self.local_pip_lbl.setFixedSize(144, 108)
+        self.local_pip_lbl.setFixedSize(128, 72)
         self.local_pip_lbl.setAlignment(Qt.AlignCenter)
         self.local_pip_lbl.setStyleSheet("background: #0a0c0f; border: 1px solid #444; border-radius: 8px;")
         self.local_pip_lbl.setVisible(False)
@@ -666,6 +666,7 @@ class ZPhoneQtWindow(QMainWindow):
             self._clock_timer.stop()
             self.remote_vid_lbl.setPixmap(QPixmap())
             self.remote_vid_lbl.setText(tr("Аудиозвонок"))
+            self.local_pip_lbl.clear()
             self.local_pip_lbl.setVisible(False)
             self._update_tab_badges()
             return
@@ -711,10 +712,14 @@ class ZPhoneQtWindow(QMainWindow):
         self.btn_hold.setChecked(call.is_paused)
         self.btn_rec.setChecked(call.is_recording)
         if not (call.has_video or call.remote_video):
+            self.local_pip_lbl.clear()
             self.local_pip_lbl.setVisible(False)
             if self.remote_vid_lbl.pixmap() is not None and not self.remote_vid_lbl.pixmap().isNull():
                 self.remote_vid_lbl.setPixmap(QPixmap())
                 self.remote_vid_lbl.setText(tr("Аудиозвонок"))
+        elif not call.camera_enabled:
+            self.local_pip_lbl.clear()
+            self.local_pip_lbl.setVisible(False)
         self._refresh_call_qos()
         self._update_tab_badges()
 

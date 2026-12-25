@@ -28,6 +28,7 @@ import org.linphone.core.ChatRoom
 import org.linphone.core.Core
 import org.linphone.core.CoreListenerStub
 import org.linphone.core.Factory
+import org.linphone.core.MediaDirection
 import org.linphone.core.MediaEncryption
 import org.linphone.core.Reason
 import org.linphone.core.RegistrationState
@@ -710,6 +711,22 @@ class SipCoreManager(private val appContext: Context) {
         vpol.automaticallyInitiate = false
         c.videoActivationPolicy = vpol
 
+        // Prioritize H264 & VP8 ahead of software AV1; disable AV1 by default (user can re-enable in Codecs)
+        try {
+            val vpts = c.videoPayloadTypes.toList()
+            val h264 = vpts.filter { it.mimeType.equals("H264", ignoreCase = true) }
+            val vp8 = vpts.filter { it.mimeType.equals("VP8", ignoreCase = true) }
+            val others = vpts.filter {
+                !it.mimeType.equals("H264", ignoreCase = true) && !it.mimeType.equals("VP8", ignoreCase = true)
+            }
+            others.filter { it.mimeType.equals("AV1", ignoreCase = true) }.forEach { it.enable(false) }
+            val reordered = (h264 + vp8 + others).toTypedArray()
+            if (reordered.isNotEmpty()) {
+                c.videoPayloadTypes = reordered
+            }
+        } catch (_: Exception) {
+        }
+
         applyLocalSipPort(c, getLocalSipPort())
 
         c.addListener(listener)
@@ -968,6 +985,7 @@ class SipCoreManager(private val appContext: Context) {
             val params = createPolicyParams(c, encryption, mandatory) ?: return false
             params.isAudioEnabled = true
             params.isVideoEnabled = withVideo
+            params.videoDirection = if (withVideo) MediaDirection.SendRecv else MediaDirection.Inactive
             if (lpAccount != null) params.account = lpAccount else params.fromHeader = c.primaryContact
             c.inviteAddressWithParams(addr, params) != null
         } finally {
@@ -993,6 +1011,7 @@ class SipCoreManager(private val appContext: Context) {
         if (mandatory) accountMap[accountId]?.let { params.account = it }
         params.isAudioEnabled = true
         params.isVideoEnabled = withVideo
+        params.videoDirection = if (withVideo) MediaDirection.SendRecv else MediaDirection.Inactive
         c.isMicEnabled = true
         speakerRequested = false
         if (call.acceptWithParams(params) != 0) return
@@ -1046,7 +1065,10 @@ class SipCoreManager(private val appContext: Context) {
         val c = core ?: return
         val call = c.currentCall ?: c.calls.firstOrNull() ?: return
         val params = c.createCallParams(call) ?: return
-        params.isVideoEnabled = !call.currentParams.isVideoEnabled
+        val enable = !call.currentParams.isVideoEnabled
+        params.isVideoEnabled = enable
+        params.videoDirection = if (enable) MediaDirection.SendRecv else MediaDirection.Inactive
+        call.isCameraEnabled = enable
         call.update(params)
     }
 
@@ -1093,10 +1115,19 @@ class SipCoreManager(private val appContext: Context) {
         _activeCall.value = buildCallUi(call, call.state)
     }
 
-    fun attachVideoViews(remoteView: TextureView?, previewView: TextureView?) {
+    fun attachRemoteVideoView(remoteView: TextureView?) {
         val c = core ?: return
         c.nativeVideoWindowId = remoteView
+    }
+
+    fun attachPreviewVideoView(previewView: TextureView?) {
+        val c = core ?: return
         c.nativePreviewWindowId = previewView
+    }
+
+    fun attachVideoViews(remoteView: TextureView?, previewView: TextureView?) {
+        attachRemoteVideoView(remoteView)
+        attachPreviewVideoView(previewView)
     }
 
     // SIP MESSAGE (works with SIP server AND direct IP even while SIP account is active!)

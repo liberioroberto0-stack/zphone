@@ -5,12 +5,66 @@ from typing import Callable, Optional
 import gi
 
 gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, GLib, Gtk
+gi.require_version("Graphene", "1.0")
+from gi.repository import Adw, Gdk, GLib, Graphene, Gtk
 
 from ..engine_bridge import PhoneController, VIDEO_PREVIEW, VIDEO_REMOTE
 from ..i18n import tr, translate_gtk_tree
 from ..models import ActiveCall, format_duration
+
+
+class VideoFrameWidget(Gtk.Widget):
+    """GPU-accelerated GTK4 video surface with strict sizing (never expands PiP to raw camera resolution)."""
+
+    def __init__(self, fixed_w: int = 0, fixed_h: int = 0, cover: bool = False) -> None:
+        super().__init__()
+        self._texture: Optional[Gdk.Texture] = None
+        self._fixed_w = int(fixed_w)
+        self._fixed_h = int(fixed_h)
+        self._cover = bool(cover)
+        if self._fixed_w > 0 and self._fixed_h > 0:
+            self.set_size_request(self._fixed_w, self._fixed_h)
+        self.set_overflow(Gtk.Overflow.HIDDEN)
+
+    def set_texture(self, texture: Optional[Gdk.Texture]) -> None:
+        self._texture = texture
+        self.queue_draw()
+
+    def do_measure(self, orientation: Gtk.Orientation, for_size: int):
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            return (self._fixed_w, self._fixed_w, -1, -1)
+        return (self._fixed_h, self._fixed_h, -1, -1)
+
+    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
+        tex = self._texture
+        if tex is None:
+            return
+        w = float(self.get_width())
+        h = float(self.get_height())
+        tw = float(tex.get_width())
+        th = float(tex.get_height())
+        if w <= 0.0 or h <= 0.0 or tw <= 0.0 or th <= 0.0:
+            return
+
+        scale = max(w / tw, h / th) if self._cover else min(w / tw, h / th)
+        dw = tw * scale
+        dh = th * scale
+        ox = (w - dw) * 0.5
+        oy = (h - dh) * 0.5
+
+        snapshot.save()
+        if self._cover:
+            clip = Graphene.Rect().init(0.0, 0.0, w, h)
+            snapshot.push_clip(clip)
+        if ox != 0.0 or oy != 0.0:
+            pt = Graphene.Point().init(ox, oy)
+            snapshot.translate(pt)
+        tex.snapshot(snapshot, dw, dh)
+        if self._cover:
+            snapshot.pop()
+        snapshot.restore()
 
 STATE_RU = {
     "idle": "Ожидание",
@@ -77,9 +131,8 @@ class CallView(Gtk.Box):
         stage_overlay.set_hexpand(True)
         stage_overlay.set_vexpand(True)
 
-        # Remote video picture
-        self.remote_picture = Gtk.Picture()
-        self.remote_picture.set_content_fit(Gtk.ContentFit.CONTAIN)
+        # Remote video picture (fills stage with aspect-ratio CONTAIN, never forces window growth)
+        self.remote_picture = VideoFrameWidget(fixed_w=0, fixed_h=0, cover=False)
         self.remote_picture.set_hexpand(True)
         self.remote_picture.set_vexpand(True)
         self.remote_picture.set_visible(False)
@@ -171,20 +224,17 @@ class CallView(Gtk.Box):
 
         stage_overlay.add_overlay(top_overlay)
 
-        # Bottom-right overlay: Local camera Picture-in-Picture
+        # Bottom-right overlay: compact fixed-size Local camera Picture-in-Picture (136x76)
         self.pip_frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.pip_frame.add_css_class("pip-frame")
-        self.pip_frame.set_size_request(192, 108)
         self.pip_frame.set_halign(Gtk.Align.END)
         self.pip_frame.set_valign(Gtk.Align.END)
-        self.pip_frame.set_margin_end(14)
-        self.pip_frame.set_margin_bottom(14)
+        self.pip_frame.set_margin_end(12)
+        self.pip_frame.set_margin_bottom(12)
         self.pip_frame.set_overflow(Gtk.Overflow.HIDDEN)
         self.pip_frame.set_visible(False)
 
-        self.preview_picture = Gtk.Picture()
-        self.preview_picture.set_content_fit(Gtk.ContentFit.COVER)
-        self.preview_picture.set_size_request(192, 108)
+        self.preview_picture = VideoFrameWidget(fixed_w=136, fixed_h=76, cover=True)
         self.pip_frame.append(self.preview_picture)
         stage_overlay.add_overlay(self.pip_frame)
 
@@ -296,7 +346,7 @@ class CallView(Gtk.Box):
                 tex = Gdk.MemoryTexture.new(
                     w, h, Gdk.MemoryFormat.R8G8B8, GLib.Bytes.new(data), stride
                 )
-                self.remote_picture.set_paintable(tex)
+                self.remote_picture.set_texture(tex)
                 self.remote_picture.set_visible(True)
                 self.audio_center.set_visible(False)
 
@@ -306,7 +356,7 @@ class CallView(Gtk.Box):
                 tex = Gdk.MemoryTexture.new(
                     w, h, Gdk.MemoryFormat.R8G8B8, GLib.Bytes.new(data), stride
                 )
-                self.preview_picture.set_paintable(tex)
+                self.preview_picture.set_texture(tex)
                 self.pip_frame.set_visible(True)
         return True
 
@@ -368,7 +418,9 @@ class CallView(Gtk.Box):
             self.call_tabs_box.set_visible(False)
 
         if not call:
+            self.remote_picture.set_texture(None)
             self.remote_picture.set_visible(False)
+            self.preview_picture.set_texture(None)
             self.pip_frame.set_visible(False)
             return
 
@@ -392,10 +444,13 @@ class CallView(Gtk.Box):
             self.limit_label.set_visible(False)
 
         if not (call.has_video or call.remote_video):
+            self.remote_picture.set_texture(None)
             self.remote_picture.set_visible(False)
+            self.preview_picture.set_texture(None)
             self.pip_frame.set_visible(False)
             self.audio_center.set_visible(True)
         elif not call.camera_enabled:
+            self.preview_picture.set_texture(None)
             self.pip_frame.set_visible(False)
 
         # ZRTP / Encryption banner

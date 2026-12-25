@@ -10,6 +10,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk
 
 from .. import APP_AUTHOR, APP_NAME, APP_URL, BUILD_DATE, __version__
 from ..engine_bridge import PhoneController, VIDEO_PREVIEW
+from .call_view import VideoFrameWidget
 from ..i18n import tr, translate_gtk_tree
 from ..updater import (
     ReleaseInfo,
@@ -424,9 +425,8 @@ class SettingsDialog(Adw.PreferencesWindow):
         preview_row.add_suffix(self.preview_btn)
         vid_grp.add(preview_row)
 
-        self.test_picture = Gtk.Picture()
-        self.test_picture.set_size_request(320, 180)
-        self.test_picture.set_content_fit(Gtk.ContentFit.CONTAIN)
+        self.test_picture = VideoFrameWidget(fixed_w=320, fixed_h=180, cover=False)
+        self.test_picture.set_halign(Gtk.Align.CENTER)
         self.test_picture.set_visible(False)
         vid_grp.add(self.test_picture)
 
@@ -481,7 +481,7 @@ class SettingsDialog(Adw.PreferencesWindow):
             tex = Gdk.MemoryTexture.new(
                 w, h, Gdk.MemoryFormat.R8G8B8, GLib.Bytes.new(data), stride
             )
-            self.test_picture.set_paintable(tex)
+            self.test_picture.set_texture(tex)
         return True
 
     def _stop_camera_preview(self) -> None:
@@ -491,6 +491,7 @@ class SettingsDialog(Adw.PreferencesWindow):
             self._preview_timer_id = None
         self.controller.engine.set_video_preview(False)
         if hasattr(self, "test_picture"):
+            self.test_picture.set_texture(None)
             self.test_picture.set_visible(False)
         if hasattr(self, "preview_btn") and self.preview_btn.get_active():
             self.preview_btn.set_active(False)

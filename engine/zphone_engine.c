@@ -853,9 +853,9 @@ ZPhoneEngine *zphone_engine_create(
     linphone_core_clear_accounts(eng->core);
     linphone_core_clear_all_auth_info(eng->core);
 #ifdef _WIN32
-    linphone_core_set_user_agent(eng->core, "ZPhone-Windows", "1.2.34");
+    linphone_core_set_user_agent(eng->core, "ZPhone-Windows", "1.2.35");
 #else
-    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.2.34");
+    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.2.35");
 #endif
     linphone_core_enable_dns_srv(eng->core, TRUE);
     linphone_core_enable_echo_cancellation(eng->core, TRUE);
@@ -899,9 +899,45 @@ ZPhoneEngine *zphone_engine_create(
     linphone_core_set_native_video_window_id(eng->core, (void *)(uintptr_t)1);
     linphone_core_set_native_preview_window_id(eng->core, (void *)(uintptr_t)2);
 
-    /* Enable video capture & display; auto-accept incoming video, don't force video on audio calls */
+    /* Enable video capture, display & self-view; auto-accept incoming video, don't force video on audio calls */
     linphone_core_enable_video_capture(eng->core, TRUE);
     linphone_core_enable_video_display(eng->core, TRUE);
+    linphone_core_enable_self_view(eng->core, TRUE);
+
+    /* Prioritize H264 and VP8 ahead of software AV1 (libaom CPU encoding is too slow
+       for real-time calls and can stall remote decoders; users can still enable AV1 in Settings). */
+    {
+        bctbx_list_t *vpts = linphone_core_get_video_payload_types(eng->core);
+        if (vpts) {
+            bctbx_list_t *reordered = NULL;
+            const char *prio[] = { "H264", "VP8" };
+            for (size_t i = 0; i < sizeof(prio) / sizeof(prio[0]); i++) {
+                for (const bctbx_list_t *it = vpts; it != NULL; it = it->next) {
+                    LinphonePayloadType *pt = (LinphonePayloadType *)it->data;
+                    const char *m = pt ? linphone_payload_type_get_mime_type(pt) : NULL;
+                    if (m && zphone_strcasecmp(m, prio[i]) == 0) {
+                        reordered = bctbx_list_append(reordered, pt);
+                    }
+                }
+            }
+            for (const bctbx_list_t *it = vpts; it != NULL; it = it->next) {
+                LinphonePayloadType *pt = (LinphonePayloadType *)it->data;
+                const char *m = pt ? linphone_payload_type_get_mime_type(pt) : NULL;
+                if (!m) continue;
+                if (zphone_strcasecmp(m, "H264") != 0 && zphone_strcasecmp(m, "VP8") != 0) {
+                    if (zphone_strcasecmp(m, "AV1") == 0) {
+                        linphone_payload_type_enable(pt, FALSE);
+                    }
+                    reordered = bctbx_list_append(reordered, pt);
+                }
+            }
+            if (reordered) {
+                linphone_core_set_video_payload_types(eng->core, reordered);
+                bctbx_list_free(reordered);
+            }
+            bctbx_list_free_with_data(vpts, (bctbx_list_free_func)linphone_payload_type_unref);
+        }
+    }
 
     LinphoneVideoActivationPolicy *vpol = linphone_factory_create_video_activation_policy(factory);
     if (vpol) {
@@ -1244,6 +1280,10 @@ int zphone_engine_call_v2(
     }
     linphone_call_params_enable_audio(params, TRUE);
     linphone_call_params_enable_video(params, with_video ? TRUE : FALSE);
+    linphone_call_params_set_video_direction(
+        params,
+        with_video ? LinphoneMediaDirectionSendRecv : LinphoneMediaDirectionInactive
+    );
     if (encryption >= 0) {
         linphone_call_params_set_media_encryption(params, int_to_enc(encryption));
     }
@@ -1303,6 +1343,10 @@ int zphone_engine_accept_call_v2(ZPhoneEngine *engine, int call_id, int with_vid
     if (!params) return -1;
     linphone_call_params_enable_audio(params, TRUE);
     linphone_call_params_enable_video(params, with_video ? TRUE : FALSE);
+    linphone_call_params_set_video_direction(
+        params,
+        with_video ? LinphoneMediaDirectionSendRecv : LinphoneMediaDirectionInactive
+    );
     if (encryption >= 0) {
         linphone_call_params_set_media_encryption(params, int_to_enc(encryption));
     }
@@ -1362,6 +1406,11 @@ int zphone_engine_set_call_video(ZPhoneEngine *engine, int call_id, int enable_v
 
     LinphoneCallParams *params = linphone_core_create_call_params(engine->core, slot->call);
     linphone_call_params_enable_video(params, enable_video ? TRUE : FALSE);
+    linphone_call_params_set_video_direction(
+        params,
+        enable_video ? LinphoneMediaDirectionSendRecv : LinphoneMediaDirectionInactive
+    );
+    linphone_call_enable_camera(slot->call, enable_video ? TRUE : FALSE);
     int rc = (int)linphone_call_update(slot->call, params);
     linphone_call_params_unref(params);
     return rc;
