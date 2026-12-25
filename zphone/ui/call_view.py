@@ -341,7 +341,7 @@ class CallView(Gtk.Box):
         if not call:
             return True
 
-        if call.has_video or call.remote_video:
+        if call.has_video:
             rem = self.controller.engine.poll_video_frame(VIDEO_REMOTE)
             if rem is not None:
                 data, w, h, stride = rem
@@ -445,7 +445,7 @@ class CallView(Gtk.Box):
         else:
             self.limit_label.set_visible(False)
 
-        if not (call.has_video or call.remote_video):
+        if not call.has_video:
             self.remote_picture.set_texture(None)
             self.remote_picture.set_visible(False)
             self.preview_picture.set_texture(None)
@@ -500,6 +500,7 @@ class CallView(Gtk.Box):
         )
         self._set_class(self.mute_btn, "call-ctrl-active", muted)
         self._set_class(self.video_btn, "call-ctrl-active", call.has_video)
+        self.video_btn.set_sensitive(call.state == "streams_running")
         self._set_class(self.cam_btn, "call-ctrl-active", not call.camera_enabled)
         self.cam_btn.set_sensitive(call.has_video)
         self._set_class(self.hold_btn, "call-ctrl-active", call.is_paused)
@@ -535,8 +536,8 @@ class CallView(Gtk.Box):
 
     def _on_video(self, _btn: Gtk.Button) -> None:
         call = self._selected_call()
-        if call:
-            self.controller.toggle_video(call.call_id)
+        if call and not self.controller.toggle_video(call.call_id):
+            self.on_toast(tr("Не удалось переключить видео"))
 
     def _on_camera(self, _btn: Gtk.Button) -> None:
         call = self._selected_call()

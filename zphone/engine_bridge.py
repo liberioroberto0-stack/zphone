@@ -335,6 +335,8 @@ class NativeEngine:
 
         L.zphone_engine_set_call_video.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
         L.zphone_engine_set_call_video.restype = ctypes.c_int
+        L.zphone_engine_is_camera_enabled.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        L.zphone_engine_is_camera_enabled.restype = ctypes.c_int
 
         L.zphone_engine_set_camera_enabled.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
         L.zphone_engine_set_camera_enabled.restype = ctypes.c_int
@@ -560,6 +562,9 @@ class NativeEngine:
 
     def set_call_video(self, call_id: int, enable_video: bool) -> int:
         return int(self.lib.zphone_engine_set_call_video(self._handle, call_id, 1 if enable_video else 0))
+
+    def is_camera_enabled(self, call_id: int) -> bool:
+        return bool(self.lib.zphone_engine_is_camera_enabled(self._handle, call_id))
 
     def set_camera_enabled(self, call_id: int, enable: bool) -> int:
         return int(self.lib.zphone_engine_set_camera_enabled(self._handle, call_id, 1 if enable else 0))
@@ -987,6 +992,9 @@ class DemoEngine:
             enable_video, enable_video, "Video updated"
         )
         return 0
+
+    def is_camera_enabled(self, call_id: int) -> bool:
+        return bool(self._calls.get(call_id, {}).get("camera"))
 
     def set_camera_enabled(self, call_id: int, enable: bool) -> int:
         info = self._calls.get(call_id)
@@ -1673,9 +1681,10 @@ class PhoneController:
             return False
         account = self.storage.get_account(call.account_id) if call.account_id else None
         encryption, mandatory = self._media_policy(account)
-        self.emit("stop_ringing")
         self.selected_call_id = call_id
         rc = self.engine.accept_call(call_id, with_video, encryption if mandatory else -1, mandatory)
+        if rc == 0:
+            self.emit("stop_ringing")
         return rc == 0
 
     def decline_call(self, call_id: int) -> None:
@@ -1703,20 +1712,20 @@ class PhoneController:
     def is_mic_muted(self) -> bool:
         return self.engine.is_mic_muted()
 
-    def toggle_video(self, call_id: int) -> None:
+    def toggle_video(self, call_id: int) -> bool:
         call = self.active_calls.get(call_id)
-        if not call:
-            return
-        self.engine.set_call_video(call_id, not call.has_video)
+        if not call or call.state != "streams_running":
+            return False
+        return self.engine.set_call_video(call_id, not call.has_video) == 0
 
     def toggle_camera(self, call_id: int) -> None:
         call = self.active_calls.get(call_id)
         if not call:
             return
         new_state = not call.camera_enabled
-        call.camera_enabled = new_state
-        self.engine.set_camera_enabled(call_id, new_state)
-        self.emit("calls_changed")
+        if self.engine.set_camera_enabled(call_id, new_state) == 0:
+            call.camera_enabled = new_state
+            self.emit("calls_changed")
 
     def send_dtmf(self, call_id: int, digit: str) -> None:
         self.engine.send_dtmf(call_id, digit)
@@ -1828,6 +1837,7 @@ class PhoneController:
             call.remote_name = resolved_name or call.remote_name
             call.has_video = has_video
             call.remote_video = remote_video
+            call.camera_enabled = has_video and self.engine.is_camera_enabled(call_id)
             call.is_paused = state in ("paused", "pausing")
             call.last_message = message
 

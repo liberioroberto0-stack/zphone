@@ -322,7 +322,8 @@ class SipCoreManager(private val appContext: Context) {
         speakerRequested = toSpeaker
         acquireCallAudioFocus(forCommunication = true)
         val isVideo = try {
-            call.currentParams.isVideoEnabled || call.remoteParams?.isVideoEnabled == true
+            val params = call.currentParams
+            params.isVideoEnabled && params.videoDirection != MediaDirection.Inactive
         } catch (_: Exception) {
             false
         }
@@ -706,6 +707,7 @@ class SipCoreManager(private val appContext: Context) {
         // Video capture & display enabled; accept incoming video, don't force on audio calls
         c.isVideoCaptureEnabled = true
         c.isVideoDisplayEnabled = true
+        c.usePreviewWindow(true)
         c.uploadBandwidth = 512
         c.downloadBandwidth = 1024
         c.preferredFramerate = 15.0f
@@ -998,7 +1000,8 @@ class SipCoreManager(private val appContext: Context) {
             val params = createPolicyParams(c, encryption, mandatory) ?: return false
             params.isAudioEnabled = true
             params.isVideoEnabled = withVideo
-            params.videoDirection = if (withVideo) MediaDirection.SendRecv else MediaDirection.Inactive
+            // Disabling the stream is enough. An inactive direction survives in later answers.
+            params.videoDirection = MediaDirection.SendRecv
             if (lpAccount != null) params.account = lpAccount else params.fromHeader = c.primaryContact
             c.inviteAddressWithParams(addr, params) != null
         } finally {
@@ -1007,9 +1010,7 @@ class SipCoreManager(private val appContext: Context) {
     }
 
     fun acceptIncoming(withVideo: Boolean) {
-        onStopRingingAlert?.invoke()
         val c = core ?: return
-        c.stopRinging()
         val call = c.calls.firstOrNull {
             it.state == Call.State.IncomingReceived ||
                 it.state == Call.State.PushIncomingReceived ||
@@ -1024,10 +1025,11 @@ class SipCoreManager(private val appContext: Context) {
         if (mandatory) accountMap[accountId]?.let { params.account = it }
         params.isAudioEnabled = true
         params.isVideoEnabled = withVideo
-        params.videoDirection = if (withVideo) MediaDirection.SendRecv else MediaDirection.Inactive
+        params.videoDirection = MediaDirection.SendRecv
         c.isMicEnabled = true
         speakerRequested = false
         if (call.acceptWithParams(params) != 0) return
+        onStopRingingAlert?.invoke()
         onCallActiveChanged?.invoke(true)
         acquireCallAudioFocus(forCommunication = true)
         routeAudioForCall(call, toSpeaker = false)
@@ -1074,15 +1076,20 @@ class SipCoreManager(private val appContext: Context) {
         }
     }
 
-    fun toggleVideo() {
-        val c = core ?: return
-        val call = c.currentCall ?: c.calls.firstOrNull() ?: return
-        val params = c.createCallParams(call) ?: return
-        val enable = !call.currentParams.isVideoEnabled
+    fun toggleVideo(): Boolean {
+        val c = core ?: return false
+        val call = c.currentCall ?: c.calls.firstOrNull() ?: return false
+        if (call.state != Call.State.StreamsRunning) return false
+        val params = c.createCallParams(call) ?: return false
+        val current = call.currentParams
+        val enable = !current.isVideoEnabled || current.videoDirection == MediaDirection.Inactive
         params.isVideoEnabled = enable
-        params.videoDirection = if (enable) MediaDirection.SendRecv else MediaDirection.Inactive
+        params.videoDirection = MediaDirection.SendRecv
+        val cameraWasEnabled = call.isCameraEnabled
         call.isCameraEnabled = enable
-        call.update(params)
+        if (call.update(params) == 0) return true
+        call.isCameraEnabled = cameraWasEnabled
+        return false
     }
 
     fun toggleCamera() {
@@ -1128,19 +1135,18 @@ class SipCoreManager(private val appContext: Context) {
         _activeCall.value = buildCallUi(call, call.state)
     }
 
-    fun attachRemoteVideoView(remoteView: TextureView?) {
+    fun attachVideoView(view: TextureView, preview: Boolean) {
         val c = core ?: return
-        c.nativeVideoWindowId = remoteView
+        if (preview) c.nativePreviewWindowId = view else c.nativeVideoWindowId = view
     }
 
-    fun attachPreviewVideoView(previewView: TextureView?) {
+    fun detachVideoView(view: TextureView, preview: Boolean) {
         val c = core ?: return
-        c.nativePreviewWindowId = previewView
-    }
-
-    fun attachVideoViews(remoteView: TextureView?, previewView: TextureView?) {
-        attachRemoteVideoView(remoteView)
-        attachPreviewVideoView(previewView)
+        if (preview) {
+            if (c.nativePreviewWindowId === view) c.nativePreviewWindowId = null
+        } else if (c.nativeVideoWindowId === view) {
+            c.nativeVideoWindowId = null
+        }
     }
 
     // SIP MESSAGE (works with SIP server AND direct IP even while SIP account is active!)
@@ -1457,7 +1463,9 @@ class SipCoreManager(private val appContext: Context) {
             remoteName = db.resolveName(uri, disp),
             direction = if (call.dir == Call.Dir.Incoming) "incoming" else "outgoing",
             state = state.name,
-            hasVideo = call.currentParams.isVideoEnabled,
+            hasVideo = call.currentParams.let {
+                it.isVideoEnabled && it.videoDirection != MediaDirection.Inactive
+            },
             remoteVideo = call.remoteParams?.isVideoEnabled == true,
             isPaused = state == Call.State.Paused || state == Call.State.Pausing,
             isMuted = core?.isMicEnabled == false,

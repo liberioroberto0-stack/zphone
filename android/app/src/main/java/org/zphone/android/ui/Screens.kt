@@ -4,10 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.SurfaceTexture
 import android.net.Uri
 import android.view.TextureView
-import android.view.View
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -75,7 +73,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -101,6 +98,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import org.linphone.mediastream.video.capture.CaptureTextureView
 import java.net.HttpURLConnection
 import java.net.URL
 import org.zphone.android.BuildConfig
@@ -348,44 +346,24 @@ fun DialerScreen(mgr: SipCoreManager, onOpenChat: (String) -> Unit) {
 // ============================================================================
 @Composable
 private fun LinphoneVideoTexture(
+    mgr: SipCoreManager,
     modifier: Modifier = Modifier,
-    onAttach: (TextureView) -> Unit,
-    onDetach: () -> Unit
+    preview: Boolean = false
 ) {
-    DisposableEffect(Unit) {
-        onDispose { onDetach() }
-    }
     AndroidView(
         factory = { ctx ->
-            TextureView(ctx).apply {
-                setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                if (isAvailable) {
-                    onAttach(this)
-                } else {
-                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                        override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-                            onAttach(this@apply)
-                        }
-
-                        override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {}
-
-                        override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-                            onDetach()
-                            return true
-                        }
-
-                        override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {}
-                    }
-                }
-            }
+            val view = if (preview) CaptureTextureView(ctx) else TextureView(ctx)
+            mgr.attachVideoView(view, preview)
+            view
         },
         modifier = modifier,
-        onRelease = { onDetach() }
+        onRelease = { mgr.detachVideoView(it, preview) }
     )
 }
 
 @Composable
 fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
+    val context = LocalContext.current
     var showDtmf by remember { mutableStateOf(false) }
     var dtmfBuffer by remember(call.callId) { mutableStateOf("") }
     var showTransfer by remember { mutableStateOf(false) }
@@ -412,11 +390,10 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
             .fillMaxSize()
             .background(Color(0xFF0E1015))
     ) {
-        if (call.hasVideo || call.remoteVideo) {
+        if (call.hasVideo) {
             LinphoneVideoTexture(
-                modifier = Modifier.fillMaxSize(),
-                onAttach = { mgr.attachRemoteVideoView(it) },
-                onDetach = { mgr.attachRemoteVideoView(null) }
+                mgr = mgr,
+                modifier = Modifier.fillMaxSize()
             )
             if (call.cameraEnabled) {
                 Box(
@@ -429,9 +406,9 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                         .background(Color.Black)
                 ) {
                     LinphoneVideoTexture(
+                        mgr = mgr,
                         modifier = Modifier.fillMaxSize(),
-                        onAttach = { mgr.attachPreviewVideoView(it) },
-                        onDetach = { mgr.attachPreviewVideoView(null) }
+                        preview = true
                     )
                 }
             }
@@ -461,7 +438,7 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (call.hasVideo || call.remoteVideo) {
+            if (call.hasVideo) {
                 Surface(
                     color = Color(0xAA0E1015),
                     shape = RoundedCornerShape(10.dp),
@@ -646,7 +623,14 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                         tint = if (call.isSpeaker) Color(0xFF3584E4) else Color.White
                     )
                 }
-                IconButton(onClick = { mgr.toggleVideo() }) {
+                IconButton(
+                    enabled = call.state == "StreamsRunning",
+                    onClick = {
+                        if (!mgr.toggleVideo()) {
+                            Toast.makeText(context, I18n.tr("Не удалось переключить видео"), Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
                     Icon(
                         if (call.hasVideo) Icons.Default.Videocam else Icons.Default.VideocamOff,
                         contentDescription = "Видео",
@@ -722,7 +706,7 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                         if (s.audioFmtp.isNotBlank()) {
                             Text("FMTP: ${s.audioFmtp}", fontSize = 11.sp, color = Color(0xFF9AA4B2))
                         }
-                        if (call.hasVideo || call.remoteVideo) {
+                        if (call.hasVideo) {
                             Text(I18n.tr("Видеокодек: ${s.videoCodec}"), fontSize = 13.sp)
                         }
                         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
@@ -730,7 +714,7 @@ fun CallScreen(mgr: SipCoreManager, call: ActiveCallUi) {
                         Text(I18n.tr("Jitter: %.1f мс (буфер %.0f мс)").format(s.jitterMs, s.jitterBufMs), fontSize = 13.sp)
                         Text(I18n.tr("Потери пакетов: ↓%.1f%% / ↑%.1f%%").format(s.rxLossPct, s.txLossPct), fontSize = 13.sp)
                         Text(I18n.tr("Аудио битрейт: ↓%.1f / ↑%.1f кбит/с").format(s.audioDownKbps, s.audioUpKbps), fontSize = 13.sp)
-                        if (call.hasVideo || call.remoteVideo) {
+                        if (call.hasVideo) {
                             Text(I18n.tr("Видео битрейт: ↓%.1f / ↑%.1f кбит/с").format(s.videoDownKbps, s.videoUpKbps), fontSize = 13.sp)
                         }
                         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))

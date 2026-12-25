@@ -555,7 +555,8 @@ static void cb_call_state_changed(
 
     const LinphoneCallParams *cur = linphone_call_get_current_params(call);
     const LinphoneCallParams *rparams = linphone_call_get_remote_params(call);
-    int has_video = (cur && linphone_call_params_video_enabled(cur)) ? 1 : 0;
+    int has_video = cur && linphone_call_params_video_enabled(cur) &&
+                    linphone_call_params_get_video_direction(cur) != LinphoneMediaDirectionInactive;
     int remote_video = (rparams && linphone_call_params_video_enabled(rparams)) ? 1 : 0;
 
     if (eng->cb.on_call_state) {
@@ -853,9 +854,9 @@ ZPhoneEngine *zphone_engine_create(
     linphone_core_clear_accounts(eng->core);
     linphone_core_clear_all_auth_info(eng->core);
 #ifdef _WIN32
-    linphone_core_set_user_agent(eng->core, "ZPhone-Windows", "1.2.38");
+    linphone_core_set_user_agent(eng->core, "ZPhone-Windows", "1.2.39");
 #else
-    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.2.38");
+    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.2.39");
 #endif
     linphone_core_enable_dns_srv(eng->core, TRUE);
     linphone_core_enable_echo_cancellation(eng->core, TRUE);
@@ -907,8 +908,7 @@ ZPhoneEngine *zphone_engine_create(
     linphone_core_set_upload_bandwidth(eng->core, 512);
     linphone_core_set_download_bandwidth(eng->core, 1024);
     linphone_core_set_preferred_framerate(eng->core, 15.0f);
-    /* Enable RFC 4585/5104 implicit RTCP-FB (PLI/FIR/TMMBR) inside RTP/AVP so remote clients
-       (Groundwire, FreeSWITCH, mobile) get instant IDR keyframes on PLI/FIR and macroblocks clear immediately. */
+    /* Enable implicit RTCP feedback for peers that advertise it with RTP/AVP. */
     {
         LinphoneConfig *cfg = linphone_core_get_config(eng->core);
         if (cfg) {
@@ -1300,13 +1300,8 @@ int zphone_engine_call_v2(
     }
     linphone_call_params_enable_audio(params, TRUE);
     linphone_call_params_enable_video(params, with_video ? TRUE : FALSE);
-#ifndef _WIN32
-    linphone_call_params_enable_implicit_rtcp_fb(params, TRUE);
-#endif
-    linphone_call_params_set_video_direction(
-        params,
-        with_video ? LinphoneMediaDirectionSendRecv : LinphoneMediaDirectionInactive
-    );
+    /* Keep a usable direction for later re-INVITEs. The enable flag omits video in an audio call. */
+    linphone_call_params_set_video_direction(params, LinphoneMediaDirectionSendRecv);
     if (encryption >= 0) {
         linphone_call_params_set_media_encryption(params, int_to_enc(encryption));
     }
@@ -1341,7 +1336,6 @@ int zphone_engine_call_v2(
     if (st == LinphoneCallStateError || st == LinphoneCallStateEnd || st == LinphoneCallStateReleased) {
         return -4;
     }
-
     CallSlot *slot = find_or_register_call(engine, call, account_id);
     if (slot) {
         snprintf(slot->record_path, sizeof(slot->record_path), "%s", rec_path);
@@ -1360,19 +1354,11 @@ int zphone_engine_accept_call_v2(ZPhoneEngine *engine, int call_id, int with_vid
     CallSlot *slot = find_call_slot_by_id(engine, call_id);
     if (!slot || !slot->call) return -1;
 
-    linphone_core_stop_ringing(engine->core);
-
     LinphoneCallParams *params = linphone_core_create_call_params(engine->core, slot->call);
     if (!params) return -1;
     linphone_call_params_enable_audio(params, TRUE);
     linphone_call_params_enable_video(params, with_video ? TRUE : FALSE);
-#ifndef _WIN32
-    linphone_call_params_enable_implicit_rtcp_fb(params, TRUE);
-#endif
-    linphone_call_params_set_video_direction(
-        params,
-        with_video ? LinphoneMediaDirectionSendRecv : LinphoneMediaDirectionInactive
-    );
+    linphone_call_params_set_video_direction(params, LinphoneMediaDirectionSendRecv);
     if (encryption >= 0) {
         linphone_call_params_set_media_encryption(params, int_to_enc(encryption));
     }
@@ -1391,9 +1377,6 @@ int zphone_engine_accept_call_v2(ZPhoneEngine *engine, int call_id, int with_vid
 
     int rc = (int)linphone_call_accept_with_params(slot->call, params);
     linphone_call_params_unref(params);
-    if (rc != 0 && !mandatory) {
-        rc = (int)linphone_call_accept(slot->call);
-    }
     return rc;
 }
 
@@ -1431,18 +1414,21 @@ int zphone_engine_set_call_video(ZPhoneEngine *engine, int call_id, int enable_v
     if (!slot || !slot->call) return -1;
 
     LinphoneCallParams *params = linphone_core_create_call_params(engine->core, slot->call);
+    if (!params) return -1;
     linphone_call_params_enable_video(params, enable_video ? TRUE : FALSE);
-#ifndef _WIN32
-    linphone_call_params_enable_implicit_rtcp_fb(params, TRUE);
-#endif
-    linphone_call_params_set_video_direction(
-        params,
-        enable_video ? LinphoneMediaDirectionSendRecv : LinphoneMediaDirectionInactive
-    );
+    linphone_call_params_set_video_direction(params, LinphoneMediaDirectionSendRecv);
+    bool_t camera_was_enabled = linphone_call_camera_enabled(slot->call);
     linphone_call_enable_camera(slot->call, enable_video ? TRUE : FALSE);
     int rc = (int)linphone_call_update(slot->call, params);
     linphone_call_params_unref(params);
+    if (rc != 0 && slot->call) linphone_call_enable_camera(slot->call, camera_was_enabled);
     return rc;
+}
+
+int zphone_engine_is_camera_enabled(ZPhoneEngine *engine, int call_id) {
+    if (!engine || !engine->core) return 0;
+    CallSlot *slot = find_call_slot_by_id(engine, call_id);
+    return slot && slot->call && linphone_call_camera_enabled(slot->call);
 }
 
 int zphone_engine_set_camera_enabled(ZPhoneEngine *engine, int call_id, int enable) {

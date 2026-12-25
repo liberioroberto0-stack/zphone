@@ -707,11 +707,12 @@ class ZPhoneQtWindow(QMainWindow):
 
         self.btn_mute.setChecked(self.controller.is_mic_muted())
         self.btn_vid.setChecked(call.has_video)
+        self.btn_vid.setEnabled(call.state == "streams_running")
         self.btn_cam.setEnabled(call.has_video)
         self.btn_cam.setChecked(not call.camera_enabled)
         self.btn_hold.setChecked(call.is_paused)
         self.btn_rec.setChecked(call.is_recording)
-        if not (call.has_video or call.remote_video):
+        if not call.has_video:
             self.local_pip_lbl.clear()
             self.local_pip_lbl.setVisible(False)
             if self.remote_vid_lbl.pixmap() is not None and not self.remote_vid_lbl.pixmap().isNull():
@@ -743,7 +744,7 @@ class ZPhoneQtWindow(QMainWindow):
 
     def _poll_call_video(self) -> None:
         call = self._selected_call()
-        if not call or not (call.has_video or call.remote_video):
+        if not call or not call.has_video:
             return
         rem = self.controller.engine.poll_video_frame(VIDEO_REMOTE)
         if rem is not None:
@@ -772,8 +773,9 @@ class ZPhoneQtWindow(QMainWindow):
 
     def _toggle_video(self) -> None:
         call = self._selected_call()
-        if call:
-            self.controller.toggle_video(call.call_id)
+        if call and not self.controller.toggle_video(call.call_id):
+            self.btn_vid.setChecked(call.has_video)
+            QMessageBox.warning(self, tr("Видео"), tr("Не удалось переключить видео"))
 
     def _toggle_camera(self) -> None:
         call = self._selected_call()
@@ -1128,8 +1130,10 @@ class ZPhoneQtWindow(QMainWindow):
 
     def _accept_incoming(self, with_video: bool) -> None:
         if self._incoming_call_id is not None:
-            self.controller.accept_call(self._incoming_call_id, with_video=with_video)
-            self.tabs.setCurrentIndex(1)
+            if self.controller.accept_call(self._incoming_call_id, with_video=with_video):
+                self.tabs.setCurrentIndex(1)
+            else:
+                QMessageBox.warning(self, tr("Входящий звонок"), tr("Не удалось ответить на входящий звонок"))
 
     def _decline_incoming(self) -> None:
         if self._incoming_call_id is not None:

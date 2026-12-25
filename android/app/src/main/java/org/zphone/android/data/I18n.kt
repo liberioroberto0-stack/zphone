@@ -37,6 +37,7 @@ object I18n {
         "Без SIP-сервера (прямые звонки по IP)" to "No SIP server (direct IP calls)",
         "Аудио" to "Audio",
         "Видео" to "Video",
+        "Не удалось переключить видео" to "Could not switch video",
         "Чат" to "Chat",
         "Входящий звонок" to "Incoming Call",
         "Входящий видеозвонок" to "Incoming Video Call",

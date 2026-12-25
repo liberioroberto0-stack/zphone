@@ -160,6 +160,7 @@ ZPHONE_API int  zphone_engine_hangup_call(ZPhoneEngine *engine, int call_id);
 ZPHONE_API int  zphone_engine_pause_call(ZPhoneEngine *engine, int call_id);
 ZPHONE_API int  zphone_engine_resume_call(ZPhoneEngine *engine, int call_id);
 ZPHONE_API int  zphone_engine_set_call_video(ZPhoneEngine *engine, int call_id, int enable_video);
+ZPHONE_API int  zphone_engine_is_camera_enabled(ZPhoneEngine *engine, int call_id);
 ZPHONE_API int  zphone_engine_set_camera_enabled(ZPhoneEngine *engine, int call_id, int enable);
 ZPHONE_API int  zphone_engine_send_dtmf(ZPhoneEngine *engine, int call_id, char dtmf);
 ZPHONE_API int  zphone_engine_blind_transfer(ZPhoneEngine *engine, int call_id, const char *target_uri);

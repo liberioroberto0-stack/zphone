@@ -307,6 +307,7 @@ RU_TO_EN: Dict[str, str] = {
     "Номер или sip:user@domain": "Number or sip:user@domain",
     "Аудиозвонок": "Audio Call",
     "Видеозвонок": "Video Call",
+    "Не удалось переключить видео": "Could not switch video",
     "Быстрый набор": "Quick Dial",
     "<b>Быстрый набор</b>": "<b>Quick Dial</b>",
     "★ Быстрый набор ▸": "★ Quick Dial ▸",
