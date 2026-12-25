@@ -849,10 +849,13 @@ ZPhoneEngine *zphone_engine_create(
     }
 
     linphone_core_set_user_data(eng->core, eng);
+    /* Clear any stale accounts/auth loaded from linphonerc; SQLite is the single source of truth */
+    linphone_core_clear_accounts(eng->core);
+    linphone_core_clear_all_auth_info(eng->core);
 #ifdef _WIN32
-    linphone_core_set_user_agent(eng->core, "ZPhone-Windows", "1.2.33");
+    linphone_core_set_user_agent(eng->core, "ZPhone-Windows", "1.2.34");
 #else
-    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.2.33");
+    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.2.34");
 #endif
     linphone_core_enable_dns_srv(eng->core, TRUE);
     linphone_core_enable_echo_cancellation(eng->core, TRUE);
@@ -1097,6 +1100,9 @@ int zphone_engine_sync_account(
                 linphone_address_unref(route);
             }
         }
+    } else {
+        /* Route outgoing calls through the registered SIP server & transport (matches Android) */
+        linphone_account_params_set_outbound_proxy_enabled(params, TRUE);
     }
 
     {
@@ -1222,15 +1228,15 @@ int zphone_engine_call_v2(
     }
     if (!addr) return -2;
 
-    LinphoneAccount *saved_default = aslot ? NULL : linphone_core_get_default_account(engine->core);
+    LinphoneAccount *saved_default = linphone_core_get_default_account(engine->core);
     if (saved_default) {
         linphone_account_ref(saved_default);
-        linphone_core_set_default_account(engine->core, NULL);
     }
+    linphone_core_set_default_account(engine->core, aslot ? aslot->account : NULL);
     LinphoneCallParams *params = linphone_core_create_call_params(engine->core, NULL);
     if (!params) {
+        linphone_core_set_default_account(engine->core, saved_default);
         if (saved_default) {
-            linphone_core_set_default_account(engine->core, saved_default);
             linphone_account_unref(saved_default);
         }
         linphone_address_unref(addr);
@@ -1259,8 +1265,8 @@ int zphone_engine_call_v2(
     linphone_call_params_set_record_file(params, rec_path);
 
     LinphoneCall *call = linphone_core_invite_address_with_params(engine->core, addr, params);
+    linphone_core_set_default_account(engine->core, saved_default);
     if (saved_default) {
-        linphone_core_set_default_account(engine->core, saved_default);
         linphone_account_unref(saved_default);
     }
     linphone_call_params_unref(params);

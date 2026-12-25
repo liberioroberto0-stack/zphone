@@ -1,0 +1,2 @@
+• Linux / Windows: clear stale duplicate SIP accounts from linphonerc on startup (fixes stuck outgoing calls and duplicate REGISTER storms)
+• Linux / Windows: route outgoing calls explicitly through the selected account and SIP server (matching Android)

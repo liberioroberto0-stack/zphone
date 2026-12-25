@@ -19,8 +19,8 @@ android {
         applicationId = "org.zphone.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1233
-        versionName = "1.2.33"
+        versionCode = 1234
+        versionName = "1.2.34"
 
         buildConfigField("String", "BUILD_DATE", "\"25.12.2026\"")
         buildConfigField("String", "APP_AUTHOR", "\"Halt\"")
