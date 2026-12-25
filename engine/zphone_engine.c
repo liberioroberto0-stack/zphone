@@ -853,9 +853,9 @@ ZPhoneEngine *zphone_engine_create(
     linphone_core_clear_accounts(eng->core);
     linphone_core_clear_all_auth_info(eng->core);
 #ifdef _WIN32
-    linphone_core_set_user_agent(eng->core, "ZPhone-Windows", "1.2.35");
+    linphone_core_set_user_agent(eng->core, "ZPhone-Windows", "1.2.36");
 #else
-    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.2.35");
+    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.2.36");
 #endif
     linphone_core_enable_dns_srv(eng->core, TRUE);
     linphone_core_enable_echo_cancellation(eng->core, TRUE);
@@ -916,6 +916,14 @@ ZPhoneEngine *zphone_engine_create(
                     LinphonePayloadType *pt = (LinphonePayloadType *)it->data;
                     const char *m = pt ? linphone_payload_type_get_mime_type(pt) : NULL;
                     if (m && zphone_strcasecmp(m, prio[i]) == 0) {
+                        if (zphone_strcasecmp(m, "H264") == 0) {
+                            const char *rf = linphone_payload_type_get_recv_fmtp(pt);
+                            if (!rf || !strstr(rf, "packetization-mode=")) {
+                                linphone_payload_type_set_recv_fmtp(
+                                    pt, "profile-level-id=42801F;packetization-mode=1"
+                                );
+                            }
+                        }
                         reordered = bctbx_list_append(reordered, pt);
                     }
                 }

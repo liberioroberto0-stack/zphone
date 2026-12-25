@@ -715,6 +715,12 @@ class SipCoreManager(private val appContext: Context) {
         try {
             val vpts = c.videoPayloadTypes.toList()
             val h264 = vpts.filter { it.mimeType.equals("H264", ignoreCase = true) }
+            h264.forEach { pt ->
+                val rf = pt.recvFmtp ?: ""
+                if (!rf.contains("packetization-mode=", ignoreCase = true)) {
+                    pt.recvFmtp = "profile-level-id=42801F;packetization-mode=1"
+                }
+            }
             val vp8 = vpts.filter { it.mimeType.equals("VP8", ignoreCase = true) }
             val others = vpts.filter {
                 !it.mimeType.equals("H264", ignoreCase = true) && !it.mimeType.equals("VP8", ignoreCase = true)
