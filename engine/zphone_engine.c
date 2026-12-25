@@ -854,9 +854,9 @@ ZPhoneEngine *zphone_engine_create(
     linphone_core_clear_accounts(eng->core);
     linphone_core_clear_all_auth_info(eng->core);
 #ifdef _WIN32
-    linphone_core_set_user_agent(eng->core, "ZPhone-Windows", "1.2.39");
+    linphone_core_set_user_agent(eng->core, "ZPhone-Windows", "1.2.40");
 #else
-    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.2.39");
+    linphone_core_set_user_agent(eng->core, "ZPhone-Linux", "1.2.40");
 #endif
     linphone_core_enable_dns_srv(eng->core, TRUE);
     linphone_core_enable_echo_cancellation(eng->core, TRUE);
