@@ -360,6 +360,27 @@ def patch_msopus_c(msopus_path: Path) -> None:
     print(f"[OK] Patched {msopus_path} with Opus DRED encoder + decoder support")
 
 
+def patch_vp8_c(vp8_path: Path) -> None:
+    if not vp8_path.exists():
+        print(f"[SKIP] {vp8_path} not found")
+        return
+    txt = vp8_path.read_text(encoding="utf-8")
+    if "ZPHONE_VP8_SINGLE_PARTITION" in txt:
+        print(f"[OK] {vp8_path} already patched")
+        return
+    if "VPX_CODEC_USE_OUTPUT_PARTITION" not in txt:
+        print(f"[SKIP] VPX_CODEC_USE_OUTPUT_PARTITION not present in {vp8_path}")
+        return
+    # Disable multi-partition VP8 output (PID > 0) for FreeSWITCH / Groundwire / WebRTC interop
+    # while keeping AVPF / RTCP PLI+FIR+TMMBR fully enabled.
+    new_txt = txt.replace(
+        "VPX_CODEC_USE_OUTPUT_PARTITION",
+        "0 /* ZPHONE_VP8_SINGLE_PARTITION (was VPX_CODEC_USE_OUTPUT_PARTITION) */",
+    )
+    vp8_path.write_text(new_txt, encoding="utf-8")
+    print(f"[OK] Patched {vp8_path} to disable multi-partition VP8 output (FreeSWITCH/Groundwire interop)")
+
+
 def main() -> int:
     if len(sys.argv) != 3:
         print(f"Usage: {sys.argv[0]} <linphone-sdk-dir> <opus-1.6.1-src-dir>", file=sys.stderr)
@@ -369,6 +390,7 @@ def main() -> int:
     patch_external_opus(sdk_dir, opus_src_dir)
     patch_external_dependencies_cmake(sdk_dir)
     patch_msopus_c(sdk_dir / "mediastreamer2" / "src" / "audiofilters" / "msopus.c")
+    patch_vp8_c(sdk_dir / "mediastreamer2" / "src" / "videofilters" / "vp8.c")
     return 0
 
 
