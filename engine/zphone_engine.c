@@ -1300,7 +1300,9 @@ int zphone_engine_call_v2(
     }
     linphone_call_params_enable_audio(params, TRUE);
     linphone_call_params_enable_video(params, with_video ? TRUE : FALSE);
+#ifndef _WIN32
     linphone_call_params_enable_implicit_rtcp_fb(params, TRUE);
+#endif
     linphone_call_params_set_video_direction(
         params,
         with_video ? LinphoneMediaDirectionSendRecv : LinphoneMediaDirectionInactive
@@ -1364,7 +1366,9 @@ int zphone_engine_accept_call_v2(ZPhoneEngine *engine, int call_id, int with_vid
     if (!params) return -1;
     linphone_call_params_enable_audio(params, TRUE);
     linphone_call_params_enable_video(params, with_video ? TRUE : FALSE);
+#ifndef _WIN32
     linphone_call_params_enable_implicit_rtcp_fb(params, TRUE);
+#endif
     linphone_call_params_set_video_direction(
         params,
         with_video ? LinphoneMediaDirectionSendRecv : LinphoneMediaDirectionInactive
@@ -1428,7 +1432,9 @@ int zphone_engine_set_call_video(ZPhoneEngine *engine, int call_id, int enable_v
 
     LinphoneCallParams *params = linphone_core_create_call_params(engine->core, slot->call);
     linphone_call_params_enable_video(params, enable_video ? TRUE : FALSE);
+#ifndef _WIN32
     linphone_call_params_enable_implicit_rtcp_fb(params, TRUE);
+#endif
     linphone_call_params_set_video_direction(
         params,
         enable_video ? LinphoneMediaDirectionSendRecv : LinphoneMediaDirectionInactive
